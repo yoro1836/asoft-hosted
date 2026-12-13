@@ -445,7 +445,7 @@ static int boot(void)
   }
   xh_virtio *input = xh_virtio_input_create(XL_BOARD_VIRTIO + ndev * XL_BOARD_VIRTIO_SIZE, XL_BOARD_VIRTIO_SPI + ndev);
   kinds[ndev++] = XL_DEV_INPUT;
-  // The GPU: the 2D scanout always; with it the 3D half on the phone's Adreno (drm2kgsl on KGSL), when the host has it.
+  // The GPU: the 2D scanout always; with it the 3D half on the phone's Adreno (drm2kgsl on KGSL) or Xclipse (gpu3d_amdgpu.c), when the host has one.
   xh_gpu3d *gpu3d = NULL;
   if (pool_bytes) {
     const char *why = "";
@@ -460,6 +460,17 @@ static int boot(void)
     if (config.gpu_slice_mode >= 0) { char n[16]; snprintf(n, sizeof n, "%d", config.gpu_slice_mode); setenv("DRM2KGSL_SLICE_MODE", n, 1); }   // read once, at the first context
     if (config.gpu_chunk_keep >= 0) { char n[16]; snprintf(n, sizeof n, "%d", config.gpu_chunk_keep); setenv("DRM2KGSL_CHUNK_KEEP_MB", n, 1); }
     gpu3d = xh_gpu3d_kgsl_open(g_mem.fd, phys, g_mem.size, xh_ram(phys + window, pool_bytes), phys + window, pool_bytes, gpu_log, &why);
+    // No KGSL: an amdgpu render node (the Galaxy S24's Xclipse, Samsung's sgpu driver), after its self-test passed.
+    static char amd_why[512];
+    if (!gpu3d && access("/dev/kgsl-3d0", F_OK)) {
+      const char *node = getenv("XNUHOST_AMDGPU_NODE"), *awhy = "";
+      char what[160];
+      if (!node || !*node) node = XH_AMDGPU_NODE;
+      if (xh_amdgpu_node_check(node, what, sizeof what)) snprintf(amd_why, sizeof amd_why, "%s; no amdgpu either: %s", why, what), why = amd_why;
+      else if (xh_gpu3d_amdgpu_selftest(node, gpu_log, &awhy)) snprintf(amd_why, sizeof amd_why, "amdgpu (%s): %s", what, awhy), why = amd_why;
+      else if (!(gpu3d = xh_gpu3d_amdgpu_open(node, phys, g_mem.size, xh_ram(phys + window, pool_bytes), phys + window, pool_bytes, gpu_log, &awhy)))
+        snprintf(amd_why, sizeof amd_why, "amdgpu (%s): %s", what, awhy), why = amd_why;
+    }
     if (!gpu3d && !strcmp(config.gpu, "3d")) { LOGE("gpu: no 3D: %s", why); return -1; }
     if (!gpu3d) LOGI("gpu: 2D only: %s", why);
   }

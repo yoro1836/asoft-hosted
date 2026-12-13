@@ -20,7 +20,7 @@ ARM64_RUN := $(if $(ARM64_NATIVE),,$(QEMU))
 WARN := -Wall -Wextra -Werror
 INC := -Iinclude -Isrc -Istub -I../loader/include -I../bridges/include -I../../drivers/bridge -I../../drivers/camera
 CFLAGS ?= -O2 -g
-SRC := main log perf frame_path config insn mem discard mmio gic sysreg uart blk imageset virtio virtio_blk virtio_input virtio_gpu gpu3d display input input_script input_socket cpu hostcalls task viewbench threads lifeline
+SRC := main log perf frame_path config insn mem discard mmio gic sysreg uart blk imageset virtio virtio_blk virtio_input virtio_gpu gpu3d gpu3d_amdgpu display input input_script input_socket cpu hostcalls task viewbench threads lifeline
 PORTABLE := log perf frame_path config insn discard mmio gic sysreg uart blk imageset virtio virtio_blk virtio_input input input_script input_socket virtio_gpu gpu3d cpu task threads lifeline
 LOADER_SRC := $(wildcard ../loader/src/*.c)
 # The port file's store (bridges/port/port.c, bridges/port.h): config.c reads the `port` setting through it, and so does gpu3d_kgsl.c. The
@@ -200,6 +200,14 @@ $(H)/test_console_power: tests/test_console_power.c src/log.c $(HDR)
 	@mkdir -p $(H)
 	$(CC) -std=gnu11 -O1 -g $(WARN) $(INC) -fsanitize=address,undefined tests/test_console_power.c src/log.c -lpthread -o $@
 # The blob cache's logic (drm2kgsl/oneios_blobcache.h: key, LRU, budgets, punch drops, threads) with no KGSL.
+# The amdgpu renderer (gpu3d_amdgpu.c, the Galaxy S24's Xclipse) against a stand-in amdgpu (tests/test_amdgpu.c).
+$(H)/test_amdgpu: tests/test_amdgpu.c src/gpu3d_amdgpu.c src/gpu3d.c src/gpu3d.h src/amdgpu_uapi.h
+	@mkdir -p $(H)
+	$(CC) -std=gnu11 -O1 -g $(WARN) -Isrc -fsanitize=address,undefined tests/test_amdgpu.c src/gpu3d_amdgpu.c src/gpu3d.c -lpthread -o $@
+# amdgpuctl: the amdgpu self-test alone on the phone (tools/amdgpuctl.c).
+$(A)/amdgpuctl: tools/amdgpuctl.c src/gpu3d_amdgpu.c src/gpu3d.c src/gpu3d.h src/amdgpu_uapi.h
+	@mkdir -p $(A)
+	$(ANDROID_CC) -std=gnu11 $(CFLAGS) $(WARN) -Isrc -static -o $@ tools/amdgpuctl.c src/gpu3d_amdgpu.c src/gpu3d.c -lpthread
 $(H)/test_blobcache: tests/test_blobcache.c drm2kgsl/oneios_blobcache.h
 	@mkdir -p $(H)
 	$(CC) -std=gnu11 -O1 -g $(WARN) -fsanitize=address,undefined tests/test_blobcache.c -lpthread -o $@
@@ -298,7 +306,7 @@ runwindow-arm64: $(A)/xnuhost $(A)/testimage/kernel.kc
 
 # (runwindow-arm64 has its own data folder: make test -j runs it beside check-arm64, and two xnuhosts cannot share one.)
 # The tests create devices and never free them: leak detection off, the other checks on.
-test: $(H)/test_xnuhost $(H)/test_display_mode $(H)/test_viewbench $(H)/test_input_socket $(H)/test_console_power $(H)/test_threads $(H)/test_lifeline $(H)/test_imageset $(H)/test_blobcache $(TEST_DRM2KGSL) $(TEST_GPU_LEAKS) check-arm64 check-overlay check-gpu-guard check-stubcopy runwindow-arm64
+test: $(H)/test_xnuhost $(H)/test_display_mode $(H)/test_viewbench $(H)/test_input_socket $(H)/test_console_power $(H)/test_threads $(H)/test_lifeline $(H)/test_imageset $(H)/test_blobcache $(H)/test_amdgpu $(TEST_DRM2KGSL) $(TEST_GPU_LEAKS) check-arm64 check-overlay check-gpu-guard check-stubcopy runwindow-arm64
 	ASAN_OPTIONS=detect_leaks=0 $(H)/test_xnuhost
 	ASAN_OPTIONS=detect_leaks=0 $(H)/test_display_mode
 	$(H)/test_viewbench
@@ -309,6 +317,7 @@ test: $(H)/test_xnuhost $(H)/test_display_mode $(H)/test_viewbench $(H)/test_inp
 	$(if $(TEST_DRM2KGSL),ASAN_OPTIONS=detect_leaks=0 $(TEST_DRM2KGSL))
 	$(if $(TEST_GPU_LEAKS),ASAN_OPTIONS=detect_leaks=1 $(TEST_GPU_LEAKS))
 	ASAN_OPTIONS=detect_leaks=1 $(H)/test_blobcache
+	ASAN_OPTIONS=detect_leaks=1 $(H)/test_amdgpu
 	ASAN_OPTIONS=detect_leaks=0 $(H)/test_imageset
 
 clean:

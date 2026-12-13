@@ -84,6 +84,28 @@ void xh_gpu3d_pages_set_used(xh_gpu_pages mode);   // for xh_gpu3d_kgsl_open
 typedef void (*xh_gpu3d_log)(int level, const char *line);      // 0 error, 1 info, 2 debug
 xh_gpu3d *xh_gpu3d_kgsl_open(int ram_fd, uint64_t ram_phys, uint64_t ram_size, void *pool_host, uint64_t pool_pa,
                              uint64_t pool_size, xh_gpu3d_log log, const char **why);
+// gpu3d_amdgpu.c: virglrenderer's amdgpu protocol on an amdgpu render node by raw ioctls (the Galaxy S24's Xclipse 940:
+// Samsung's "sgpu" driver, an amdgpu, at /dev/dri/renderD128). Guest pages reach the GPU only by address
+// (AMDGPU_GEM_USERPTR on this process's mapping of the RAM memfd, in 2 MiB pieces registered once per context), so
+// gpu-pages=udmabuf refuses it. Same RAM and pool arguments as xh_gpu3d_kgsl_open (the RAM's mapping is derived from
+// the pool's); `node` NULL is XH_AMDGPU_NODE. NULL when the node is missing, is not amdgpu/sgpu, or its probe fails; `why` says.
+#define XH_AMDGPU_NODE "/dev/dri/renderD128"
+xh_gpu3d *xh_gpu3d_amdgpu_open(const char *node, uint64_t ram_phys, uint64_t ram_size, void *pool_host, uint64_t pool_pa,
+                               uint64_t pool_size, xh_gpu3d_log log, const char **why);
+void xh_gpu3d_amdgpu_close(xh_gpu3d *b);
+// 0 and "sgpu 3.42.0" in `what` when `node` is an amdgpu render node; -1 and the reason otherwise.
+int xh_amdgpu_node_check(const char *node, char *what, size_t whatlen);
+// The device on its own, before any guest: a userptr BO, a GPU VA, a context and 8 NOPs on GFX, waited for (raw); then
+// the renderer through xh_gpu3d with a guest's commands (renderer). 0, or -1 and `why`.
+int xh_gpu3d_amdgpu_selftest(const char *node, xh_gpu3d_log log, const char **why);
+// For tests and tools: the virtio ring of the first GFX ring (0 if none), fences not yet retired.
+uint32_t xh_gpu3d_amdgpu_gfx_ring(xh_gpu3d *b);
+unsigned xh_gpu3d_amdgpu_fences_pending(xh_gpu3d *b);
+struct xa_info_device;
+const struct xa_info_device *xh_gpu3d_amdgpu_device(xh_gpu3d *b);   // AMDGPU_INFO_DEV_INFO as probed (amdgpu_uapi.h)
+// The system calls the amdgpu renderer makes (tests put a stand-in amdgpu here; NULL restores the real ones).
+typedef struct { int (*open)(const char *path); int (*ioctl)(int fd, unsigned long request, void *arg); } xh_amdgpu_sys;
+void xh_gpu3d_amdgpu_set_sys(const xh_amdgpu_sys *s);
 // gpu3d.c: guest physical segments of the RAM memfd as dma-bufs (/dev/udmabuf). The kernel caps one udmabuf at
 // size_limit_mb MiB and list_limit runs of pages (64 and 1024 by default, and on the Galaxy S24 Ultra), so a blob
 // becomes as many udmabufs ("chunks") as it needs, in the blob's order: a chunk ends where the next page would pass
