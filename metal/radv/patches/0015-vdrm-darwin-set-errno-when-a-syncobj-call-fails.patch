@@ -1,0 +1,163 @@
+From ebf0de8f6392302dac2e34e4caadb0669c9ff4ac Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 09:09:10 +0000
+Subject: [PATCH] vdrm/darwin: set errno when a syncobj call fails
+
+vk_drm_syncobj reads errno after every provider call, as after a DRM ioctl:
+ETIME is VK_TIMEOUT and anything else VK_ERROR_UNKNOWN. The Darwin provider
+returned -ETIME without setting errno, so every zero-timeout poll of a busy
+syncobj (vkQueueSubmit's pending check, vkGetFenceStatus, the emulated
+timelines' collection) failed with VK_ERROR_UNKNOWN, and the metal2vulkan
+runtime made no device.
+---
+ src/virtio/vdrm/vdrm_darwin.c | 66 +++++++++++++++++++++++++++++++----
+ 1 file changed, 60 insertions(+), 6 deletions(-)
+
+diff --git a/src/virtio/vdrm/vdrm_darwin.c b/src/virtio/vdrm/vdrm_darwin.c
+index 28a5159..345314d 100644
+--- a/src/virtio/vdrm/vdrm_darwin.c
++++ b/src/virtio/vdrm/vdrm_darwin.c
+@@ -713,7 +713,7 @@ sync_dw(struct util_sync_provider *p)
+ }
+ 
+ static int
+-darwin_sync_create(struct util_sync_provider *p, uint32_t flags, uint32_t *handle)
++darwin_sync_create_impl(struct util_sync_provider *p, uint32_t flags, uint32_t *handle)
+ {
+    struct darwin_device *dw = sync_dw(p);
+    pthread_mutex_lock(&dw->lock);
+@@ -740,7 +740,7 @@ darwin_sync_create(struct util_sync_provider *p, uint32_t flags, uint32_t *handl
+ }
+ 
+ static int
+-darwin_sync_destroy(struct util_sync_provider *p, uint32_t handle)
++darwin_sync_destroy_impl(struct util_sync_provider *p, uint32_t handle)
+ {
+    struct darwin_device *dw = sync_dw(p);
+    pthread_mutex_lock(&dw->lock);
+@@ -757,6 +757,7 @@ darwin_sync_no_fd(struct util_sync_provider *p, uint32_t handle, int *fd)
+    (void)p;
+    (void)handle;
+    (void)fd;
++   errno = ENOTSUP;
+    return -ENOTSUP;   /* no syncobj or sync file descriptors on Darwin */
+ }
+ 
+@@ -766,6 +767,7 @@ darwin_sync_no_fd_in(struct util_sync_provider *p, int fd, uint32_t *handle)
+    (void)p;
+    (void)fd;
+    (void)handle;
++   errno = ENOTSUP;
+    return -ENOTSUP;
+ }
+ 
+@@ -775,12 +777,13 @@ darwin_sync_no_import(struct util_sync_provider *p, uint32_t handle, int fd)
+    (void)p;
+    (void)handle;
+    (void)fd;
++   errno = ENOTSUP;
+    return -ENOTSUP;
+ }
+ 
+ /* DRM's syncobj wait: timeout_nsec is absolute (os_time_get_nano's clock); 0, -ETIME, -EINVAL, -ENOENT. */
+ static int
+-darwin_sync_wait(struct util_sync_provider *p, uint32_t *handles, unsigned num_handles, int64_t timeout_nsec,
++darwin_sync_wait_impl(struct util_sync_provider *p, uint32_t *handles, unsigned num_handles, int64_t timeout_nsec,
+                  unsigned flags, uint32_t *first_signaled)
+ {
+    struct darwin_device *dw = sync_dw(p);
+@@ -868,7 +871,7 @@ darwin_sync_wait(struct util_sync_provider *p, uint32_t *handles, unsigned num_h
+ }
+ 
+ static int
+-darwin_sync_set(struct util_sync_provider *p, const uint32_t *handles, uint32_t count, uint32_t state)
++darwin_sync_set_impl(struct util_sync_provider *p, const uint32_t *handles, uint32_t count, uint32_t state)
+ {
+    struct darwin_device *dw = sync_dw(p);
+    int ret = 0;
+@@ -887,6 +890,8 @@ darwin_sync_set(struct util_sync_provider *p, const uint32_t *handles, uint32_t
+    return ret;
+ }
+ 
++static int darwin_sync_set(struct util_sync_provider *p, const uint32_t *handles, uint32_t count, uint32_t state);
++
+ static int
+ darwin_sync_reset(struct util_sync_provider *p, const uint32_t *handles, uint32_t count)
+ {
+@@ -901,7 +906,7 @@ darwin_sync_signal(struct util_sync_provider *p, const uint32_t *handles, uint32
+ 
+ /* Binary syncobjs only: a point is 1 once signalled, else 0. */
+ static int
+-darwin_sync_query(struct util_sync_provider *p, uint32_t *handles, uint64_t *points, uint32_t count, uint32_t flags)
++darwin_sync_query_impl(struct util_sync_provider *p, uint32_t *handles, uint64_t *points, uint32_t count, uint32_t flags)
+ {
+    struct darwin_device *dw = sync_dw(p);
+    (void)flags;
+@@ -918,7 +923,7 @@ darwin_sync_query(struct util_sync_provider *p, uint32_t *handles, uint64_t *poi
+ }
+ 
+ static int
+-darwin_sync_transfer(struct util_sync_provider *p, uint32_t dst_handle, uint64_t dst_point, uint32_t src_handle,
++darwin_sync_transfer_impl(struct util_sync_provider *p, uint32_t dst_handle, uint64_t dst_point, uint32_t src_handle,
+                      uint64_t src_point, uint32_t flags)
+ {
+    struct darwin_device *dw = sync_dw(p);
+@@ -935,6 +940,55 @@ darwin_sync_transfer(struct util_sync_provider *p, uint32_t dst_handle, uint64_t
+    return dst && src ? 0 : -ENOENT;
+ }
+ 
++/* The vk_drm_syncobj callers read errno, as after a DRM ioctl (ETIME for a wait that timed out is VK_TIMEOUT, any
++ * other failure VK_ERROR_UNKNOWN): a Darwin call that fails leaves its errno too, or a zero-timeout poll of a busy
++ * syncobj (vkGetFenceStatus, vkQueueSubmit's pending check, the emulated timelines' collection) read as an error. */
++static inline int
++darwin_sync_errno(int ret)
++{
++   if (ret < 0)
++      errno = -ret;
++   return ret;
++}
++
++static int
++darwin_sync_create(struct util_sync_provider *p, uint32_t flags, uint32_t *handle)
++{
++   return darwin_sync_errno(darwin_sync_create_impl(p, flags, handle));
++}
++
++static int
++darwin_sync_destroy(struct util_sync_provider *p, uint32_t handle)
++{
++   return darwin_sync_errno(darwin_sync_destroy_impl(p, handle));
++}
++
++static int
++darwin_sync_wait(struct util_sync_provider *p, uint32_t *handles, unsigned num_handles, int64_t timeout_nsec,
++                 unsigned flags, uint32_t *first_signaled)
++{
++   return darwin_sync_errno(darwin_sync_wait_impl(p, handles, num_handles, timeout_nsec, flags, first_signaled));
++}
++
++static int
++darwin_sync_set(struct util_sync_provider *p, const uint32_t *handles, uint32_t count, uint32_t state)
++{
++   return darwin_sync_errno(darwin_sync_set_impl(p, handles, count, state));
++}
++
++static int
++darwin_sync_query(struct util_sync_provider *p, uint32_t *handles, uint64_t *points, uint32_t count, uint32_t flags)
++{
++   return darwin_sync_errno(darwin_sync_query_impl(p, handles, points, count, flags));
++}
++
++static int
++darwin_sync_transfer(struct util_sync_provider *p, uint32_t dst_handle, uint64_t dst_point, uint32_t src_handle,
++                     uint64_t src_point, uint32_t flags)
++{
++   return darwin_sync_errno(darwin_sync_transfer_impl(p, dst_handle, dst_point, src_handle, src_point, flags));
++}
++
+ static void
+ darwin_sync_finalize(struct util_sync_provider *p)
+ {
+-- 
+2.43.0
+

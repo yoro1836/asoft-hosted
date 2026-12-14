@@ -12,3 +12,4 @@ fb5833062984b96d36f87d486b48ba5e452abe5a9ae24dca29d3bbc8eb353cea  0010-vulkan-ws
 6d17286b94bb7f580936387c6890696972cf7a478c76a21ab6d59fa78d5fef78  0012-vulkan-dynamic_lookup-and-CoreGraphics-on-the-ICD-s-.patch
 a13020dc4023548916de4dddff682c3bd01251cdd3a5e784aff57756849dc242  0013-oneios_drm-drmDevicesEqual-for-wsi_common_drm.c.patch
 6ef481bab66d85a4b56d8be9d83e3f67e0dfe43fba811ea4c212640acfb19b1e  0014-radv-export-vkGetInstanceProcAddr-on-Darwin-for-the-.patch
+bdef7b5c2ab16faec1d7fcb22449f99504195751a80adb4d23385c9a85dde6e1  0015-vdrm-darwin-set-errno-when-a-syncobj-call-fails.patch

@@ -36,6 +36,7 @@ The plug-in's loader opens `libvulkan_freedreno.dylib` next to its own image (Na
 file name inside the bundle. Only the staged `build-adreno-metal-plugin.py` changes: it copies RADV in and signs it
 as `org.mesa.radv-xclipse`. The plug-in's smoke test needs `vk_icdGetInstanceProcAddr`; the metal2vulkan runtime behind the Metal device opens the same
 library as its Vulkan loader and needs `vkGetInstanceProcAddr`, which patch 0014 exports on Darwin (OneiOS's Turnip patch does the same).
+Patch 0015 makes the Darwin vdrm syncobj provider set `errno` when a call fails: Mesa's syncobj layer reads `ETIME` from errno to tell a poll that timed out (`VK_TIMEOUT`) from a failure (`VK_ERROR_UNKNOWN`), and without it the metal2vulkan runtime's device bring-up failed with -13.
 
 ## Known gaps
 
