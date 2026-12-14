@@ -185,6 +185,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: app-src/**/*.gradle*
 
       - name: Build the debug APK (com.asoft.ios.dev)
         working-directory: app-src
@@ -195,7 +197,25 @@ jobs:
           grep -n "ndkVersion\|cmake {" app/build.gradle
           chmod +x gradlew
           # gradle.properties names a Windows JDK (org.gradle.java.home); the runner's own is used instead
-          ./gradlew --no-daemon "-Dorg.gradle.java.home=$JAVA_HOME" -PasoftDev :app:assembleDebug
+          # Maven Central answered 429 on the first run: put Google's Maven Central mirror first, and retry
+          cat > "$RUNNER_TEMP/mirror.gradle" <<'GRADLE'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          def first = { repos ->
+              def m = repos.maven { url = uri(mirror); name = 'centralMirror' }
+              repos.remove(m)
+              repos.addFirst(m)
+          }
+          settingsEvaluated { s ->
+              first(s.pluginManagement.repositories)
+              first(s.dependencyResolutionManagement.repositories)
+          }
+          GRADLE
+          ok=0
+          for i in 1 2 3; do
+            if ./gradlew --no-daemon "-Dorg.gradle.java.home=$JAVA_HOME" -I "$RUNNER_TEMP/mirror.gradle" -PasoftDev :app:assembleDebug; then ok=1; break; fi
+            echo "gradle attempt $i failed, waiting"; sleep $((i*45))
+          done
+          [ "$ok" = 1 ]
           apk=$(ls app/build/outputs/apk/debug/*.apk | head -1)
           mkdir -p ../apk
           cp "$apk" ../apk/asoft-xclipse-debug.apk
