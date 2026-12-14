@@ -1,16 +1,18 @@
-From c8ae76c5622c430c10baab47a1d0cd57d8dfd4b0 Mon Sep 17 00:00:00 2001
+From 9ad79de48b6424848d7e8f6e53c334a629f9d12d Mon Sep 17 00:00:00 2001
 From: asoft <asoft@localhost>
 Date: Mon, 14 Dec 2026 01:20:56 +0000
 Subject: [PATCH] xclipse: the liblog and property stand-ins for Darwin too
 
 radv-xclipse's code includes <android/log.h> and <sys/system_properties.h>
 outside Android guards (radv_log_helper.c, ac_gpu_info.c, the amdgpu
-winsys). Its glibc Linux build gets stand-ins from include/xclipse_linux_compat
+winsys), and ac_xclipse_log.h defines AC_XCLIPSE_LOGP only for Android and
+Linux. Its glibc Linux build gets stand-ins from include/xclipse_linux_compat
 (stderr logging, properties read from environment variables); the Darwin
-build now gets the same.
+build now gets the same headers and the macro.
 ---
- meson.build | 6 +++---
- 1 file changed, 3 insertions(+), 3 deletions(-)
+ meson.build                     | 6 +++---
+ src/amd/common/ac_xclipse_log.h | 4 ++--
+ 2 files changed, 5 insertions(+), 5 deletions(-)
 
 diff --git a/meson.build b/meson.build
 index 4d103ce..9897767 100644
@@ -29,6 +31,21 @@ index 4d103ce..9897767 100644
    pre_args += ['-isystem', join_paths(meson.current_source_dir(), 'include', 'xclipse_linux_compat')]
  endif
  
+diff --git a/src/amd/common/ac_xclipse_log.h b/src/amd/common/ac_xclipse_log.h
+index c12f0cd..1e7b519 100644
+--- a/src/amd/common/ac_xclipse_log.h
++++ b/src/amd/common/ac_xclipse_log.h
+@@ -26,8 +26,8 @@ int ac_xclipse_log_level(void);
+ }
+ #endif
+ 
+-/* On glibc Linux (PRoot) <android/log.h> is include/xclipse_linux_compat's, logging to stderr. */
+-#if defined(__ANDROID__) || defined(__linux__)
++/* On glibc Linux (PRoot) and Darwin <android/log.h> is include/xclipse_linux_compat's, logging to stderr. */
++#if defined(__ANDROID__) || defined(__linux__) || defined(__APPLE__)
+ #include <android/log.h>
+ 
+ /* __android_log_print, but free while the level is 0: the arguments are not even evaluated. */
 -- 
 2.43.0
 
