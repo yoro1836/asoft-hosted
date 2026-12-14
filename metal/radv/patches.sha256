@@ -10,3 +10,4 @@ c13cb957fe4aa448d3914b7207b56b46991c00732cf913402df45d8bb7de210c  0008-radv-Darw
 fb5833062984b96d36f87d486b48ba5e452abe5a9ae24dca29d3bbc8eb353cea  0010-vulkan-wsi-no-displaySyncEnabled-on-iOS.patch
 94c78ee6ffbbeda1b06932b8d04fc3488a63471894fdbb68a93f86e3676d7ca6  0011-xclipse-the-liblog-and-property-stand-ins-for-Darwin-too.patch
 6d17286b94bb7f580936387c6890696972cf7a478c76a21ab6d59fa78d5fef78  0012-vulkan-dynamic_lookup-and-CoreGraphics-on-the-ICD-s-.patch
+a13020dc4023548916de4dddff682c3bd01251cdd3a5e784aff57756849dc242  0013-oneios_drm-drmDevicesEqual-for-wsi_common_drm.c.patch

@@ -1,0 +1,35 @@
+From 69e788c0bfb0ae341e45d947bc44b165f4ab126c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 02:03:22 +0000
+Subject: [PATCH] oneios_drm: drmDevicesEqual for wsi_common_drm.c
+
+---
+ src/oneios/oneios_drm.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/src/oneios/oneios_drm.c b/src/oneios/oneios_drm.c
+index be01d9d..3185a50 100644
+--- a/src/oneios/oneios_drm.c
++++ b/src/oneios/oneios_drm.c
+@@ -214,6 +214,18 @@ drmFreeDevice(drmDevicePtr *device)
+    }
+ }
+ 
++/* wsi_common_drm.c asks whether two descriptors are the same device. The one GPU is the only device either
++ * drmGetDevice2 above can return, so compare what libdrm compares: the bus type and the bus info. */
++int
++drmDevicesEqual(drmDevicePtr a, drmDevicePtr b)
++{
++   if (!a || !b || a->bustype != b->bustype)
++      return 0;
++   if (a->bustype == DRM_BUS_PCI)
++      return memcmp(a->businfo.pci, b->businfo.pci, sizeof(drmPciBusInfo)) == 0;
++   return 0;
++}
++
+ /* RADV (radv-darwin): the Vulkan runtime lists devices with drmGetDevices2 and opens each one's render node by
+  * path. The one GPU is listed as a virtio-gpu PCI device whose render node is /dev/null: radv opens it, drmGetVersion
+  * says virtio_gpu for that descriptor, and RADV takes its amdgpu virtio path (the Darwin vdrm backend). Whether a GPU
+-- 
+2.43.0
+
