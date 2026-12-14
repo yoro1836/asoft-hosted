@@ -7,6 +7,7 @@
 #   metal/tree-edits/*.diff   applied (build.sh, scripts/ios/ios-clang, scripts/ios/ios-ld)
 #   metal/build-linux.sh      as userland/metal/build-linux.sh
 #   metal/radv/               as userland/metal/radv/ (the Xclipse bundle's RADV)
+#   metal/m2v/                as userland/metal/m2v/ (metal2vulkan patches the Xclipse bridge adds)
 # Used by .github/workflows/metal-xclipse.yml; works the same on a PC. The pinned sources the build compiles are
 # fetched afterwards by OneiOS's own scripts (kernel/fetch.sh, scripts/setup/get-references.sh).
 set -euo pipefail
@@ -42,5 +43,7 @@ install -m 755 "$HERE/build-linux.sh" "$DEST/userland/metal/build-linux.sh"
 rm -rf "$DEST/userland/metal/radv"
 cp -R "$HERE/radv" "$DEST/userland/metal/radv"
 chmod 755 "$DEST/userland/metal/radv/build-radv.sh"
-say "userland/metal/build-linux.sh and userland/metal/radv/ put in"
+rm -rf "$DEST/userland/metal/m2v"
+cp -R "$HERE/m2v" "$DEST/userland/metal/m2v"
+say "userland/metal/build-linux.sh, userland/metal/radv/ and userland/metal/m2v/ put in"
 say "OneiOS $(git -C "$DEST" rev-parse --short HEAD) ready in $DEST"

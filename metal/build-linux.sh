@@ -214,6 +214,26 @@ for old, new, why in pairs:
     print(f'metal-linux: staged {path.name}: {why}')
 path.write_text(text)
 PY
+  # metal2vulkan's framebuffer fetch on a device with neither rasterization-order access nor the pixel interlock
+  # (m2v/README.md): the bridge applies it after its recorded patches.
+  local m2v
+  for m2v in "$ROOT"/userland/metal/m2v/*.patch; do
+    cp "$m2v" "$R/patches/metal2vulkan/"
+  done
+  python3 -I - "$R/scripts/build-adreno-metal-bridge.py" "$ROOT/userland/metal/m2v" <<'PY'
+import sys
+from pathlib import Path
+path, extra = Path(sys.argv[1]), sorted(p.name for p in Path(sys.argv[2]).glob('*.patch'))
+text = path.read_text()
+anchor = "states = [git_tree(*[['apply', '--cached', str(patch)] for patch in PATCHES[:count]]) for count in range(len(PATCHES) + 1)]\n"
+line = 'PATCHES += [ROOT / \'patches/metal2vulkan\' / name for name in %r]  # asoft Xclipse\n' % extra
+if line not in text:
+    if text.count(anchor) != 1:
+        sys.exit(f'metal-linux: {path.name} no longer has exactly one {anchor!r}')
+    text = text.replace(anchor, line + anchor)
+    print(f'metal-linux: staged {path.name}: metal2vulkan patches after the recorded ones: {", ".join(extra)}')
+path.write_text(text)
+PY
 }
 
 # ---- record ----
@@ -247,6 +267,8 @@ record() {
       echo "Vulkan driver: RADV, radv-xclipse $(sed -n 's/^RADV_PIN=//p' "$RADV") with:"
       sed 's/^/  /' "$(dirname "$RADV")/patches.sha256"
       echo "radv-xclipse HEAD with the series: $(git -C "$W/radv/src" rev-parse HEAD 2>/dev/null || echo none)"
+      echo "metal2vulkan patches after the recorded ones:"
+      (cd "$ROOT/userland/metal/m2v" && sha256sum ./*.patch | sed 's|  \./|  |; s/^/  /')
     fi
   } > "$f"
   say "wrote $f"

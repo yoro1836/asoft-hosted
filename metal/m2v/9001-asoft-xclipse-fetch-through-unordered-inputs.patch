@@ -1,0 +1,271 @@
+asoft Xclipse: framebuffer fetch on a device with neither rasterization-order color attachment
+access nor the pixel interlock (RADV on Samsung Xclipse 940: radv-xclipse turns POPS off because
+it does not order there). metal2vulkan 624bab3 refused such a device's framebuffer fetch.
+
+The compile layer reads fetched colors as input attachments there too, without rasterization
+order (lower::fragment::fetch::inputs_order); the pass's subpass and its pipelines take no
+rasterization-order flag (framebuffer_fetch::inputs_unordered); and a draw that fetches records
+after a barrier from the earlier draws of its instance (render.rs InterlockedStorage::inputs,
+between_storage_draws with the draws' scopes). Overlapping fragments of one draw stay unordered:
+not yet split per primitive as OneiOS rt 0044 does.
+
+Applies on metal2vulkan 624bab3 + NativeMetal bridge/patches + Droid-VM-UniXNU patches/metal2vulkan,
+in the order of scripts/build-adreno-metal-bridge.py at UniXNU 62d0b11. Not built or run yet.
+
+diff --git a/crates/metal2vulkan-runtime/src/framebuffer_fetch.rs b/crates/metal2vulkan-runtime/src/framebuffer_fetch.rs
+index 59062a3..91b5b40 100644
+--- a/crates/metal2vulkan-runtime/src/framebuffer_fetch.rs
++++ b/crates/metal2vulkan-runtime/src/framebuffer_fetch.rs
+@@ -109,8 +109,23 @@ use std::collections::BTreeMap;
+ /// Whether the compile layer reads `profile`'s fetched color attachments as input attachments
+ /// in rasterization order (`lower::fragment::fetch`): where the device has
+ /// `rasterizationOrderColorAttachmentAccess`.
++///
++/// asoft Xclipse: also where the device has neither that access nor the pixel interlock (RADV on
++/// Samsung Xclipse): the compile layer reads input attachments without rasterization order
++/// (`lower::fragment::fetch::inputs_order`), and a fetching draw records after a barrier from
++/// the earlier draws of its instance ([`inputs_unordered`], `render.rs`'s `InterlockedStorage`).
+ pub(crate) fn through_inputs(profile: &DeviceProfile) -> bool {
+-    profile.fragment().rasterization_order_color_access
++    let fragment = profile.fragment();
++    fragment.rasterization_order_color_access || !fragment.pixel_interlock
++}
++
++/// asoft Xclipse: whether `profile`'s fetches read input attachments without rasterization order,
++/// so neither the pass's subpass nor its pipelines take the rasterization-order flags, and a
++/// fetching draw records after a barrier from its instance's earlier draws. Overlapping fragments
++/// of one draw stay unordered.
++pub(crate) fn inputs_unordered(profile: &DeviceProfile) -> bool {
++    let fragment = profile.fragment();
++    !fragment.rasterization_order_color_access && !fragment.pixel_interlock
+ }
+ 
+ /// Whether the compile layer reads `profile`'s fetched color attachments as storage images in the
+diff --git a/crates/metal2vulkan-runtime/src/pipeline/graphics.rs b/crates/metal2vulkan-runtime/src/pipeline/graphics.rs
+index ab57509..96d1e9d 100644
+--- a/crates/metal2vulkan-runtime/src/pipeline/graphics.rs
++++ b/crates/metal2vulkan-runtime/src/pipeline/graphics.rs
+@@ -1045,7 +1045,12 @@ impl VariantObjects {
+                 "a pipeline fetching in rasterization order outside a pass that does",
+             ));
+         }
+-        let blend_flags = match key.pass.fetch_inputs {
++        // asoft Xclipse: no rasterization order where the device has no such access
++        // (`framebuffer_fetch::inputs_unordered`), as the pass's subpass has none.
++        let ordered = !crate::framebuffer_fetch::inputs_unordered(
++            self.device.compile_device().profile(),
++        );
++        let blend_flags = match key.pass.fetch_inputs && ordered {
+             true => {
+                 vk::PipelineColorBlendStateCreateFlags::RASTERIZATION_ORDER_ATTACHMENT_ACCESS_EXT
+             }
+diff --git a/crates/metal2vulkan-runtime/src/render.rs b/crates/metal2vulkan-runtime/src/render.rs
+index e6047ec..f63accb 100644
+--- a/crates/metal2vulkan-runtime/src/render.rs
++++ b/crates/metal2vulkan-runtime/src/render.rs
+@@ -978,6 +978,11 @@ struct InterlockedStorage {
+     /// The depth's stand-in, which a draw that tests the depth in the shader reads and may write
+     /// (`depth_stand_in.rs`).
+     depth: bool,
++    /// asoft Xclipse: the colors a draw reads as input attachments without rasterization order
++    /// (`framebuffer_fetch::inputs_unordered`), which every draw of the instance may write. A
++    /// fetching draw then records after the barrier from the earlier draws' writes, so it reads
++    /// what they wrote, as Metal's does.
++    inputs: bool,
+ }
+ 
+ impl InterlockedStorage {
+@@ -985,6 +990,7 @@ impl InterlockedStorage {
+         imageblock: false,
+         colors: false,
+         depth: false,
++        inputs: false,
+     };
+ 
+     /// Every kind: what an execution of render commands, or the encoder's draws before it, may
+@@ -993,6 +999,7 @@ impl InterlockedStorage {
+         imageblock: true,
+         colors: true,
+         depth: true,
++        inputs: true,
+     };
+ 
+     /// What a draw of `graphics` whose colors in the interlocked storage form are `storage`
+@@ -1004,6 +1011,7 @@ impl InterlockedStorage {
+         graphics: &GraphicsState,
+         storage: &[StorageAttachmentUse],
+         colors_ordered: bool,
++        inputs_unordered: bool,
+     ) -> (Self, Self) {
+         let imageblock = graphics.fragment_imageblock.is_some();
+         let depth = graphics.shader_tests.is_some();
+@@ -1011,11 +1019,13 @@ impl InterlockedStorage {
+             imageblock,
+             colors: !colors_ordered && !storage.is_empty(),
+             depth,
++            inputs: inputs_unordered && !graphics.input_attachments.is_empty(),
+         };
+         let writes = Self {
+             imageblock,
+             colors: !colors_ordered && storage.iter().any(|s| s.writes),
+             depth,
++            inputs: inputs_unordered,
+         };
+         (reaches, writes)
+     }
+@@ -1025,6 +1035,7 @@ impl InterlockedStorage {
+         (self.imageblock && other.imageblock)
+             || (self.colors && other.colors)
+             || (self.depth && other.depth)
++            || (self.inputs && other.inputs)
+     }
+ 
+     /// The kinds of either.
+@@ -1033,6 +1044,7 @@ impl InterlockedStorage {
+             imageblock: self.imageblock || other.imageblock,
+             colors: self.colors || other.colors,
+             depth: self.depth || other.depth,
++            inputs: self.inputs || other.inputs,
+         }
+     }
+ }
+@@ -7880,8 +7892,10 @@ impl RenderLowering {
+         let storage = self.storage_attachments(graphics)?;
+         let colors_ordered =
+             (device.properties().driver_facts).contains(&DriverFact::InterlockOrdersDraws);
++        let inputs_unordered =
++            crate::framebuffer_fetch::inputs_unordered(device.compile_device().profile());
+         let (interlocked, interlocked_writes) =
+-            InterlockedStorage::of(graphics, &storage, colors_ordered);
++            InterlockedStorage::of(graphics, &storage, colors_ordered, inputs_unordered);
+         let failing = match &failing_state {
+             None => None,
+             Some(state) => {
+diff --git a/crates/metal2vulkan-runtime/src/render_target.rs b/crates/metal2vulkan-runtime/src/render_target.rs
+index e749e8e..b22e521 100644
+--- a/crates/metal2vulkan-runtime/src/render_target.rs
++++ b/crates/metal2vulkan-runtime/src/render_target.rs
+@@ -624,6 +624,8 @@ pub(super) struct SelfDependency {
+ /// The scopes of the barrier between two draws that reach storage the pixel interlock orders (a
+ /// fragment imageblock's storage, or an interlocked color's storage image): within the
+ /// `DRAWS_SELF_DEPENDENCY`.
++// asoft Xclipse: `between_storage_draws` takes the draws' scopes now.
++#[allow(dead_code)]
+ pub(super) const STORAGE_SELF_DEPENDENCY: SelfDependency = SelfDependency {
+     stages: vk::PipelineStageFlags::FRAGMENT_SHADER,
+     src_access: vk::AccessFlags::SHADER_WRITE,
+@@ -874,7 +876,11 @@ pub(super) unsafe fn between_storage_draws(
+     draws: vk::CommandBuffer,
+     view_mask: u32,
+ ) {
+-    let scopes = STORAGE_SELF_DEPENDENCY;
++    // asoft Xclipse: the draws' scopes, which hold the storage ones, so the barrier also orders a
++    // draw's reads of input attachments without rasterization order after the color writes of the
++    // instance's earlier draws (`render.rs`'s `InterlockedStorage::inputs`). Every pass's subpass
++    // depends on itself with them.
++    let scopes = DRAWS_SELF_DEPENDENCY;
+     let barrier = vk::MemoryBarrier::default()
+         .src_access_mask(scopes.src_access)
+         .dst_access_mask(scopes.dst_access);
+@@ -1804,9 +1810,13 @@ fn make_pass(
+     }
+     let mut draws = graphics().color_attachments(&references);
+     if shape.fetch_inputs {
+-        draws = draws
+-            .input_attachments(&inputs)
+-            .flags(vk::SubpassDescriptionFlags::RASTERIZATION_ORDER_ATTACHMENT_COLOR_ACCESS_EXT);
++        draws = draws.input_attachments(&inputs);
++        // asoft Xclipse: no rasterization order where the device has no such access
++        // (`framebuffer_fetch::inputs_unordered`).
++        if !super::framebuffer_fetch::inputs_unordered(device.compile_device().profile()) {
++            draws = draws
++                .flags(vk::SubpassDescriptionFlags::RASTERIZATION_ORDER_ATTACHMENT_COLOR_ACCESS_EXT);
++        }
+     }
+     if resolve_references
+         .iter()
+diff --git a/crates/metal2vulkan/src/device/metal.rs b/crates/metal2vulkan/src/device/metal.rs
+index 0d808f9..3faf7a5 100644
+--- a/crates/metal2vulkan/src/device/metal.rs
++++ b/crates/metal2vulkan/src/device/metal.rs
+@@ -247,16 +247,10 @@ fn unsupported_features(profile: &DeviceProfile) -> Vec<Unsupported> {
+             ],
+         ));
+     }
+-    // Ordered by rasterization-order access, or by the pixel interlock's storage form.
+-    if !f.fragment.rasterization_order_color_access && !f.fragment.pixel_interlock {
+-        out.push(Unsupported::needs_any_of(
+-            Feature::FramebufferFetch,
+-            vec![
+-                vec![feature(VkFeature::RasterizationOrderColorAttachmentAccess)],
+-                vec![feature(VkFeature::FragmentShaderPixelInterlock)],
+-            ],
+-        ));
+-    }
++    // Ordered by rasterization-order access, or by the pixel interlock's storage form; asoft
++    // Xclipse: with neither, through input attachments without rasterization order, a fetching
++    // draw ordered after the earlier draws of its instance by a barrier
++    // (`lower::fragment::fetch::inputs_order`), so a device without them keeps framebuffer fetch.
+     // `[[barycentric_coord]]`: the device's builtins, or varyings a generated geometry stage
+     // writes (`pipeline::link::geometry`).
+     if !f.fragment.barycentric && !f.fragment.geometry_shader {
+diff --git a/crates/metal2vulkan/src/lower/fragment/color.rs b/crates/metal2vulkan/src/lower/fragment/color.rs
+index b9b9065..c576c25 100644
+--- a/crates/metal2vulkan/src/lower/fragment/color.rs
++++ b/crates/metal2vulkan/src/lower/fragment/color.rs
+@@ -144,7 +144,6 @@ pub(super) fn select_param(cx: &mut SelectCx<'_>, b: &ParamBinding) -> Result<Co
+     if cx.stage != Stage::Fragment {
+         return Err(cx.invariant("a color input outside a fragment function"));
+     }
+-    let frag = cx.profile.fields().fragment;
+     let AbiInt::Const(color) = *index else {
+         return Err(not_lowered());
+     };
+@@ -177,7 +176,9 @@ pub(super) fn select_param(cx: &mut SelectCx<'_>, b: &ParamBinding) -> Result<Co
+     }
+     // On a device with the pixel interlock `fetch::plan` refused a blocked attachment already;
+     // here neither ordered form exists.
+-    if !frag.rasterization_order_color_access {
++    // asoft Xclipse: input attachments without rasterization order where the device has neither
++    // form (`fetch::inputs_order`).
++    if !super::fetch::inputs_order(cx.profile) {
+         return Err(unordered(cx, color));
+     }
+     // Two reads of one attachment must agree on its numeric class (one image declaration).
+diff --git a/crates/metal2vulkan/src/lower/fragment/fetch.rs b/crates/metal2vulkan/src/lower/fragment/fetch.rs
+index c576d49..6f0eb6c 100644
+--- a/crates/metal2vulkan/src/lower/fragment/fetch.rs
++++ b/crates/metal2vulkan/src/lower/fragment/fetch.rs
+@@ -353,12 +353,19 @@ pub(crate) fn interlock_orders(p: &DeviceProfile) -> bool {
+     !f.rasterization_order_color_access && f.pixel_interlock
+ }
+ 
+-/// Whether `p` orders framebuffer fetch through rasterization-order input attachments (lavapipe):
+-/// rasterization-order color attachment access, which [`interlock_orders`] excludes.
++/// Whether `p` reads fetched colors as input attachments: in rasterization order where the device
++/// has rasterization-order color attachment access (lavapipe), which [`interlock_orders`]
++/// excludes; and, asoft Xclipse, where it has neither that access nor the pixel interlock (RADV on
++/// Samsung Xclipse, whose POPS radv-xclipse turns off): there a fetch reads input attachments
++/// without rasterization order, and the runtime orders a fetching draw after the earlier draws of
++/// its instance by a barrier (the runtime's `framebuffer_fetch::inputs_unordered`). Overlapping fragments of one draw stay
++/// unordered there.
+ pub(crate) fn inputs_order(p: &DeviceProfile) -> bool {
+-    p.fields().fragment.rasterization_order_color_access
++    let f = p.fields().fragment;
++    f.rasterization_order_color_access || !f.pixel_interlock
+ }
+ 
++
+ /// Whether `pf` is a 16-bit float color format, whose blend of a `half` output of a module
+ /// without fast math Metal computes in `half` arithmetic, and of one with fast math in the fast
+ /// forms it folds into the function ([`extended_range::blend::BlendMath`]).
+@@ -1300,8 +1307,7 @@ pub(crate) fn extended_range_blend(
+         alpha_operation: O::Add,
+     };
+     if !interlock_orders(p) {
+-        let f = p.fields().fragment;
+-        if !f.rasterization_order_color_access {
++        if !inputs_order(p) {
+             return Err(Unsupported::needs(
+                 Feature::FramebufferFetch,
+                 Capability::Feature(VkFeature::FragmentShaderPixelInterlock),
