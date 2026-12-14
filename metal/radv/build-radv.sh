@@ -164,8 +164,10 @@ build() {
     meson configure "$BUILD" "${options[@]}" > "$OUT/meson-configure.log" 2>&1 \
       || { tail -30 "$OUT/meson-configure.log" >&2; exit 1; }
   fi
-  ninja -C "$BUILD" -j "$JOBS" src/amd/vulkan/libvulkan_radeon.dylib > "$OUT/ninja.log" 2>&1 \
-    || { grep -E ': error:|fatal error:|^FAILED:' "$OUT/ninja.log" | head -40 >&2; exit 1; }
+  # -k 0: on a failure ninja goes on with everything that does not depend on it, so one build shows every file that
+  # does not compile, not only the first.
+  ninja -C "$BUILD" -j "$JOBS" -k 0 src/amd/vulkan/libvulkan_radeon.dylib > "$OUT/ninja.log" 2>&1 \
+    || { grep -E ': error:|fatal error:|^FAILED:' "$OUT/ninja.log" | awk '!seen[$0]++' | head -200 >&2; exit 1; }
   # As for Turnip: the entry points Mesa leaves unimplemented are bound to the library itself, not looked up in
   # every loaded image.
   python3 "$R/scripts/macho-weak-self-binds.py" "$LIB"
