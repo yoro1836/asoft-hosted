@@ -11,3 +11,4 @@
 0011-xclipse-the-liblog-and-property-stand-ins-for-Darwin-too.patch
 0012-vulkan-dynamic_lookup-and-CoreGraphics-on-the-ICD-s-.patch
 0013-oneios_drm-drmDevicesEqual-for-wsi_common_drm.c.patch
+0014-radv-export-vkGetInstanceProcAddr-on-Darwin-for-the-.patch

@@ -179,6 +179,8 @@ build() {
   flat=$(nm -m "$LIB" | grep 'dynamically looked up' | grep -v 'weak external' || true)
   [ -z "$flat" ] || { printf '%s\n' "$flat" | head -100 >&2; die "$LIB still imports these through dynamic_lookup"; }
   nm -gU "$LIB" | grep -q ' T _vk_icdGetInstanceProcAddr$' || die "$LIB does not export vk_icdGetInstanceProcAddr"
+  # The metal2vulkan runtime opens the library as its loader (ash Entry::load_from) and needs the loader's own name.
+  nm -gU "$LIB" | grep -q ' T _vkGetInstanceProcAddr$' || die "$LIB does not export vkGetInstanceProcAddr (patch 0014)"
   say "built $LIB ($(wc -c < "$LIB") bytes); radv build id $build_id"
 }
 

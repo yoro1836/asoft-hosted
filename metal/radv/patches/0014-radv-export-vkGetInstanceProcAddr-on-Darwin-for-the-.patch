@@ -1,0 +1,33 @@
+From b172a2e0d61338ecc1c8d3b9c8bc0adb5072babe Mon Sep 17 00:00:00 2001
+From: asoft <asoft@localhost>
+Date: Mon, 14 Dec 2026 07:19:50 +0000
+Subject: [PATCH] radv: export vkGetInstanceProcAddr on Darwin for the
+ metal2vulkan runtime
+
+---
+ src/amd/vulkan/radv_instance.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/src/amd/vulkan/radv_instance.c b/src/amd/vulkan/radv_instance.c
+index 9df11d8..824c74f 100644
+--- a/src/amd/vulkan/radv_instance.c
++++ b/src/amd/vulkan/radv_instance.c
+@@ -468,3 +468,15 @@ vk_icdGetInstanceProcAddr(VkInstance instance, const char *pName)
+ {
+    return radv_GetInstanceProcAddr(instance, pName);
+ }
++
++#ifdef __APPLE__
++/* iOS has no Khronos loader: the metal2vulkan runtime behind the native Metal device opens this library by path
++ * and looks up the loader's own name (ash's Entry::load_from wants vkGetInstanceProcAddr). RADV is the only driver
++ * there, so the loader's entry is the driver's own, as OneiOS does for Turnip. */
++PUBLIC
++VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL
++vkGetInstanceProcAddr(VkInstance instance, const char *pName)
++{
++   return radv_GetInstanceProcAddr(instance, pName);
++}
++#endif
+-- 
+2.43.0
+

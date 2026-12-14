@@ -116,6 +116,8 @@ jobs:
           for f in "$b/NativeAdrenoMetal" "$b/libvulkan_freedreno.dylib"; do echo "$(basename "$f"): $(lipo -archs "$f")"; done
           nm -gU "$b/libvulkan_freedreno.dylib" | grep -q ' T _vk_icdGetInstanceProcAddr$' \
             || { echo "::error::the bundle's Vulkan library does not export vk_icdGetInstanceProcAddr"; exit 1; }
+          nm -gU "$b/libvulkan_freedreno.dylib" | grep -q ' T _vkGetInstanceProcAddr$' \
+            || { echo "::error::the bundle's Vulkan library does not export vkGetInstanceProcAddr, which metal2vulkan opens it by"; exit 1; }
           codesign -dvvv "$b/libvulkan_freedreno.dylib" 2>&1 | grep -E 'Identifier|CDHash' || true
           find . -type f -print0 | xargs -0 shasum -a 256 | sort -k2 | tee NativeAdrenoMetal-xclipse.sha256
           {

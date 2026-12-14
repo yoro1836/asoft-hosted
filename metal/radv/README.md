@@ -34,7 +34,8 @@ virtgpu driver needs no change. The host end is the engine's amdgpu renderer
 The plug-in's loader opens `libvulkan_freedreno.dylib` next to its own image (NativeMetal `NativeTurnipSmoke.h`
 `libraryPath`), and `finish`, the gpuaddon and `PrimeShaders.h` all use that name. So the RADV library keeps that
 file name inside the bundle. Only the staged `build-adreno-metal-plugin.py` changes: it copies RADV in and signs it
-as `org.mesa.radv-xclipse`. The loader only needs `vk_icdGetInstanceProcAddr`, which RADV exports too.
+as `org.mesa.radv-xclipse`. The plug-in's smoke test needs `vk_icdGetInstanceProcAddr`; the metal2vulkan runtime behind the Metal device opens the same
+library as its Vulkan loader and needs `vkGetInstanceProcAddr`, which patch 0014 exports on Darwin (OneiOS's Turnip patch does the same).
 
 ## Known gaps
 
