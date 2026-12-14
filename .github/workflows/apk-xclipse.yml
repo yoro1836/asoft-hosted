@@ -220,7 +220,12 @@ jobs:
           GRADLE
           ok=0
           for i in 1 2 3; do
-            if ./gradlew --no-daemon "-Dorg.gradle.java.home=$JAVA_HOME" -I "$RUNNER_TEMP/mirror.gradle" -PasoftDev :app:assembleDebug; then ok=1; break; fi
+            if ./gradlew --no-daemon "-Dorg.gradle.java.home=$JAVA_HOME" -I "$RUNNER_TEMP/mirror.gradle" -PasoftDev \
+                 "-Pandroid.injected.signing.store.file=$HOME/.android/debug.keystore" \
+                 -Pandroid.injected.signing.store.password=android \
+                 -Pandroid.injected.signing.key.alias=androiddebugkey \
+                 -Pandroid.injected.signing.key.password=android \
+                 :app:assembleDebug; then ok=1; break; fi
             echo "gradle attempt $i failed, waiting"; sleep $((i*45))
           done
           [ "$ok" = 1 ]
@@ -230,6 +235,13 @@ jobs:
           cd ../apk
           unzip -l asoft-xclipse-debug.apk | grep -E 'libxnuhost|liboneiosaudio|libqemu.so|hosted/xclipse|runtime.json' || true
           sha256sum asoft-xclipse-debug.apk | tee asoft-xclipse-debug.apk.sha256
+          # the APK itself must carry the repository's key (SHA-256 FD:03:...:11:29), or it will not install over the last one
+          signer=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+          "$signer" verify --print-certs asoft-xclipse-debug.apk | tee apk-cert.txt
+          want=fd03014d2c32c094e4ab7c8ab69346091b49740fae61ecb8d613cafeca0a1129
+          grep -qi "SHA-256 digest: $want" apk-cert.txt \
+            || { echo "::error::the APK is not signed with signing/asoft-debug.keystore"; exit 1; }
+          rm apk-cert.txt
           ls -l
 
       - uses: actions/upload-artifact@v4
