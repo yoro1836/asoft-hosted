@@ -8,3 +8,4 @@
 0008-radv-Darwin-without-VM_ALWAYS_VALID-every-BO-in-ever.patch
 0009-vulkan-platform-headers-from-Vulkan-Headers.patch
 0010-vulkan-wsi-no-displaySyncEnabled-on-iOS.patch
+0011-xclipse-the-liblog-and-property-stand-ins-for-Darwin-too.patch

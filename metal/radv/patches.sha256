@@ -8,3 +8,4 @@ c72323f087690d74da71d8bf299995aad54813cb8dc0cf6eda8e26f3d4960fed  0006-radv-Darw
 c13cb957fe4aa448d3914b7207b56b46991c00732cf913402df45d8bb7de210c  0008-radv-Darwin-without-VM_ALWAYS_VALID-every-BO-in-ever.patch
 5f8dbc383130fd63b234f5525150f7a99e598a6b1eaa7cb3328c61b933ba1811  0009-vulkan-platform-headers-from-Vulkan-Headers.patch
 fb5833062984b96d36f87d486b48ba5e452abe5a9ae24dca29d3bbc8eb353cea  0010-vulkan-wsi-no-displaySyncEnabled-on-iOS.patch
+a2ec313f4288c5f24e65bd77c27d0b484ffe32313aabdae0d3aee68b1f7c755c  0011-xclipse-the-liblog-and-property-stand-ins-for-Darwin-too.patch

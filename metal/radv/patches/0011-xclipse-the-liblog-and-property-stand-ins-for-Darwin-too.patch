@@ -1,0 +1,34 @@
+From c8ae76c5622c430c10baab47a1d0cd57d8dfd4b0 Mon Sep 17 00:00:00 2001
+From: asoft <asoft@localhost>
+Date: Mon, 14 Dec 2026 01:20:56 +0000
+Subject: [PATCH] xclipse: the liblog and property stand-ins for Darwin too
+
+radv-xclipse's code includes <android/log.h> and <sys/system_properties.h>
+outside Android guards (radv_log_helper.c, ac_gpu_info.c, the amdgpu
+winsys). Its glibc Linux build gets stand-ins from include/xclipse_linux_compat
+(stderr logging, properties read from environment variables); the Darwin
+build now gets the same.
+---
+ meson.build | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/meson.build b/meson.build
+index 4d103ce..9897767 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1133,9 +1133,9 @@ with_libbacktrace = get_option('android-libbacktrace') \
+   .allowed()
+ 
+ # Xclipse fork: the Xclipse code logs through liblog and reads Android properties. A glibc Linux
+-# build (PRoot) gets stand-ins for those two headers: logs to stderr, properties as environment
+-# variables (include/xclipse_linux_compat).
+-if not with_platform_android and host_machine.system() == 'linux'
++# build (PRoot) and the Darwin build (the iOS Metal plug-in) get stand-ins for those two headers:
++# logs to stderr, properties as environment variables (include/xclipse_linux_compat).
++if not with_platform_android and host_machine.system() in ['linux', 'darwin']
+   pre_args += ['-isystem', join_paths(meson.current_source_dir(), 'include', 'xclipse_linux_compat')]
+ endif
+ 
+-- 
+2.43.0
+
