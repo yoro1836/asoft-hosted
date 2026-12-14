@@ -60,7 +60,7 @@ jobs:
         timeout-minutes: 20
         run: |
           set -euo pipefail
-          brew install ninja glslang shaderc spirv-tools bison flex llvm uv coreutils gnu-sed gpatch
+          brew install ninja glslang shaderc spirv-tools bison flex llvm uv coreutils gnu-sed gpatch sccache
           # The scripts are written for GNU tools (sha256sum, df --output, sed -i, patch --dry-run).
           for f in coreutils gnu-sed gpatch; do echo "$(brew --prefix "$f")/libexec/gnubin" >> "$GITHUB_PATH"; done
           echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
@@ -80,6 +80,32 @@ jobs:
           rustup toolchain install 1.98.0 --profile minimal
           rustup +1.98.0 component add rust-src
           cargo +1.98.0 --version
+
+      # The Rust bridge (metal2vulkan with std built for arm64e, fat LTO) is most of the build: about 21 of 25 minutes.
+      # sccache keys each rustc call by its inputs' contents, so a run that changes only RADV, a patch or the plug-in
+      # takes the unchanged crates from the cache. The cache is a directory restored from the newest earlier run and
+      # saved again after this one; cargo's downloaded crates ride along.
+      - name: The compiler cache from the last run
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/sccache
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: metal-xclipse-sccache-${{ github.run_id }}
+          restore-keys: metal-xclipse-sccache-
+
+      - name: sccache for rustc
+        run: |
+          set -euo pipefail
+          {
+            echo "SCCACHE_DIR=$RUNNER_TEMP/sccache"
+            echo "SCCACHE_CACHE_SIZE=6G"
+            echo "RUSTC_WRAPPER=$(command -v sccache)"
+            echo "CARGO_INCREMENTAL=0"
+          } >> "$GITHUB_ENV"
+          SCCACHE_DIR="$RUNNER_TEMP/sccache" sccache --show-stats | head -20
 
       - name: The OneiOS tree with our metal/ changes
         timeout-minutes: 10
@@ -103,6 +129,10 @@ jobs:
         run: |
           set -euo pipefail
           JOBS=$(sysctl -n hw.ncpu) userland/metal/build-linux.sh --xclipse 2>&1 | tee "$GITHUB_WORKSPACE/metal-xclipse.log"
+
+      - name: Compiler cache hits
+        if: always()
+        run: sccache --show-stats || true
 
       - name: Check the bundle
         timeout-minutes: 5
