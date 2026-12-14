@@ -1,0 +1,52 @@
+From e1f02b297182b428faa2e297a7e6c1d71bc606c8 Mon Sep 17 00:00:00 2001
+From: asoft <asoft@localhost>
+Date: Mon, 14 Dec 2026 01:10:19 +0000
+Subject: [PATCH] vulkan/wsi: no displaySyncEnabled on iOS
+
+CAMetalLayer's displaySyncEnabled is macOS only, and the iOS SDK marks it
+unavailable, so the Metal layer WSI did not compile for iOS. On iOS the
+property is left out (presentation waits for the display there); macOS keeps
+it.
+---
+ src/vulkan/wsi/wsi_common_metal_layer.m | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.m b/src/vulkan/wsi/wsi_common_metal_layer.m
+index 6308d70..473148b 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.m
++++ b/src/vulkan/wsi/wsi_common_metal_layer.m
+@@ -8,6 +8,7 @@
+ 
+ #include "vk_format.h"
+ 
++#include <TargetConditionals.h>
+ #import <QuartzCore/CAMetalLayer.h>
+ #import <Metal/Metal.h>
+ 
+@@ -139,7 +140,13 @@ void
+ wsi_metal_layer_set_immediate(const CAMetalLayer *metal_layer,
+                               bool enable_immediate)
+ {
++#if TARGET_OS_OSX
+    metal_layer.displaySyncEnabled = !enable_immediate;
++#else
++   /* iOS has no displaySyncEnabled: presentation always waits for the display. */
++   (void)metal_layer;
++   (void)enable_immediate;
++#endif
+ }
+ 
+ VkResult
+@@ -170,7 +177,9 @@ wsi_metal_layer_configure(const CAMetalLayer *metal_layer,
+       metal_layer.maximumDrawableCount = image_count;
+       metal_layer.drawableSize = (CGSize){.width = width, .height = height};
+       metal_layer.opaque = enable_opaque;
++#if TARGET_OS_OSX
+       metal_layer.displaySyncEnabled = !enable_immediate;
++#endif
+       metal_layer.pixelFormat = metal_format;
+ 
+       metal_layer.colorspace = cg_color_space;
+-- 
+2.43.0
+

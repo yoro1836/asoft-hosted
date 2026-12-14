@@ -13,13 +13,14 @@ gpuaddon). Work and output go to `out/metal-xclipse` and `out/userland-xclipse`.
   unpacks the libdrm release that radv-xclipse's `subprojects/libdrm.wrap` pins (2.4.133, sha256 checked) with its
   two Xclipse libdrm patches, and cross builds `libvulkan_radeon.dylib` for arm64e iOS 27 with meson
   (`-Dvulkan-drivers=amd -Damdgpu-virtio=true -Dllvm=disabled -Doneios-libdrm-dir=...`).
-- `patches/`: the nine patches that make radv-xclipse build and run on Darwin. 0001 and 0007 bring back Mesa's vdrm
+- `patches/`: the ten patches that make radv-xclipse build and run on Darwin. 0001 and 0007 bring back Mesa's vdrm
   and virtgpu files from mesa-droidvm `cecc0e9` (radv-xclipse removed them). 0002 to 0005 are OneiOS's radeonsi Darwin
   patches (oneios_drm, ac_rtld without libelf, the vdrm Darwin backend, ACO without `system()`), cut down to what RADV
   needs. 0006 and 0008 are the RADV side: device listing, sync type, emulated timelines, host memory import, Metal
   WSI, and every BO in every submission because Darwin has no `VM_ALWAYS_VALID`.
   0009 puts back the platform headers `vulkan.h` includes (the Darwin build needs `vulkan_macos.h`, `vulkan_metal.h`
   and `vulkan_beta.h`) from Vulkan-Headers v1.4.368, whose `vulkan_core.h` is radv-xclipse's.
+  0010 leaves CAMetalLayer's macOS-only `displaySyncEnabled` out of the Metal layer WSI on iOS.
 - `patches.sha256`: the build refuses patches that differ from these.
 
 The vdrm Darwin backend's ABI (`DroidVMVirtgpuABI.h`) is the same as NativeAdreno `627836d`'s, so the guest kernel's
