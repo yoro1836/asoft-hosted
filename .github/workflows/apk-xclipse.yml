@@ -62,7 +62,16 @@ jobs:
           git checkout -q FETCH_HEAD
           git log --oneline -1
 
+      # libslirp is about 70 s of a 2 minute run and only changes with its build script: keep the built prefix.
+      - name: libslirp from the last run
+        id: slirp-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/slirp/prefix
+          key: slirp-${{ runner.os }}-${{ env.NDK_VERSION }}-${{ hashFiles('engine/runtime/bridges/user/deps/**') }}
+
       - name: libslirp for wifi=user (best effort; without it the engine logs that it has no libslirp)
+        if: steps.slirp-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         run: |
           set -euo pipefail
