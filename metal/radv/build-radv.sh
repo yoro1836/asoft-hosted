@@ -172,6 +172,12 @@ build() {
   # As for Turnip: the entry points Mesa leaves unimplemented are bound to the library itself, not looked up in
   # every loaded image.
   python3 "$R/scripts/macho-weak-self-binds.py" "$LIB"
+  # Patch 0012 links the ICD with -undefined dynamic_lookup, which also lets a symbol that is simply missing through the
+  # link; it would only fail when dyld loads the library on the phone. Fail on any plain (not weak) import still looked
+  # up in the flat namespace.
+  local flat
+  flat=$(nm -m "$LIB" | grep 'dynamically looked up' | grep -v 'weak external' || true)
+  [ -z "$flat" ] || { printf '%s\n' "$flat" | head -100 >&2; die "$LIB still imports these through dynamic_lookup"; }
   nm -gU "$LIB" | grep -q ' T _vk_icdGetInstanceProcAddr$' || die "$LIB does not export vk_icdGetInstanceProcAddr"
   say "built $LIB ($(wc -c < "$LIB") bytes); radv build id $build_id"
 }

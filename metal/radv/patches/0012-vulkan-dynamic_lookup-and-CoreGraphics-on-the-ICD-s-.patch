@@ -1,0 +1,31 @@
+From 440ace526ca9ada6e19fee3af8cf37016933e681 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 01:53:30 +0000
+Subject: [PATCH] vulkan: dynamic_lookup and CoreGraphics on the ICD's Darwin
+ link
+
+---
+ src/vulkan/meson.build | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/vulkan/meson.build b/src/vulkan/meson.build
+index a24d9d3..b12a77b 100644
+--- a/src/vulkan/meson.build
++++ b/src/vulkan/meson.build
+@@ -20,6 +20,13 @@ else
+   endif
+ endif
+ 
++# OneiOS: on Mach-O the entrypoints a driver leaves unimplemented (the annotate layer's, wsi's) are weak imports, which
++# need -undefined dynamic_lookup; macho-weak-self-binds.py binds them to the library after the link. Only on the ICD's
++# own link: in the cross file it would make every meson function check pass. CoreGraphics: wsi's Metal layer code.
++if host_machine.system() == 'darwin'
++  vulkan_icd_link_args += ['-Wl,-undefined,dynamic_lookup', '-framework', 'CoreGraphics']
++endif
++
+ inc_vulkan_util = include_directories('util')
+ 
+ vulkan_wsi_deps = []
+-- 
+2.43.0
+
