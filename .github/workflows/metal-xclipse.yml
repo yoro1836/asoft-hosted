@@ -1,0 +1,145 @@
+# Build the Metal plug-in bundle for Samsung Xclipse phones (Galaxy S24, Xclipse 940): RADV (radv-xclipse) in
+# Turnip's place, metal/radv/README.md. On a macOS runner, with Xcode's clang, ld and iPhoneOS SDK, so no PC toolchain
+# and no Apple image: the link uses the SDK's .tbd stubs.
+#
+# The tree is OneiOS at the pin of metal/ci/oneios-tree.sh with this repository's metal/ changes put in; the build is
+# metal/build-linux.sh --xclipse (stage, radv, plugin, finish). The bundle, the gpuaddon and the build record are the
+# artifact "metal-xclipse"; on a failure the logs of the step that failed are there too.
+name: metal-xclipse
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [xclipse]
+    paths:
+      - "metal/**"
+      - ".github/workflows/metal-xclipse.yml"
+
+concurrency:
+  group: metal-xclipse-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: macos-26
+    timeout-minutes: 240
+    env:
+      TREE: ${{ github.workspace }}/oneios
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: asoft
+
+      - name: Xcode with the iPhoneOS SDK
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          pick=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$pick" ]; then sudo xcode-select -s "$pick/Contents/Developer"; fi
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          ver=$(sed -n 's/.*"Version" *: *"\([0-9.]*\)".*/\1/p' "$sdk/SDKSettings.json" | head -1)
+          # The deployment target: 27.0 with an iOS 27 or newer SDK, else the SDK's own (it still loads on iOS 27).
+          case "$ver" in
+            2[7-9]*|[3-9][0-9]*) min=27.0 ;;
+            *) min=${ver%.*}; [ -n "$min" ] || min=26.0 ;;
+          esac
+          echo "iPhoneOS SDK $ver at $sdk, deployment target $min"
+          {
+            echo "IOS_SDK=$sdk"
+            echo "IOS_LD=$(xcrun --sdk iphoneos --find ld)"
+            echo "IOS_CLANG=$(xcrun --sdk iphoneos --find clang)"
+            echo "IOS_MIN=$min"
+            echo "IOS_TARGET=arm64e-apple-ios$min"
+          } >> "$GITHUB_ENV"
+
+      - name: Homebrew's build tools
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          brew install ninja glslang shaderc spirv-tools bison flex llvm uv coreutils gnu-sed gpatch
+          # The scripts are written for GNU tools (sha256sum, df --output, sed -i, patch --dry-run).
+          for f in coreutils gnu-sed gpatch; do echo "$(brew --prefix "$f")/libexec/gnubin" >> "$GITHUB_PATH"; done
+          echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
+
+      - name: Python for Mesa's and the plug-in's generators
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          uv venv --python 3.12 "$RUNNER_TEMP/py"
+          uv pip install --python "$RUNNER_TEMP/py/bin/python" meson mako pyyaml packaging
+          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
+
+      - name: Rust 1.98.0 with rust-src (the metal2vulkan bridge builds std for the guest)
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.98.0 --profile minimal
+          rustup +1.98.0 component add rust-src
+          cargo +1.98.0 --version
+
+      - name: The OneiOS tree with our metal/ changes
+        timeout-minutes: 10
+        run: asoft/metal/ci/oneios-tree.sh "$TREE"
+
+      - name: The pinned sources
+        timeout-minutes: 45
+        working-directory: oneios
+        run: |
+          set -euo pipefail
+          kernel/fetch.sh Droid-VM-UniXNU
+          scripts/setup/get-references.sh NativeMetal NativeAdreno NativeMobileDisplay AdrenoPM4 metal2vulkan mesa-droidvm
+          scripts/setup/get-references.sh -l
+
+      - name: Build the Xclipse bundle (stage, radv, plugin, finish)
+        timeout-minutes: 180
+        working-directory: oneios
+        env:
+          METAL_DISK: ${{ github.workspace }}
+          METAL_BACKLIGHT_INC: ${{ github.workspace }}/asoft/metal/backlight-head/BacklightMode.inc
+        run: |
+          set -euo pipefail
+          JOBS=$(sysctl -n hw.ncpu) userland/metal/build-linux.sh --xclipse 2>&1 | tee "$GITHUB_WORKSPACE/metal-xclipse.log"
+
+      - name: Check the bundle
+        timeout-minutes: 5
+        working-directory: oneios/out/userland-xclipse
+        run: |
+          set -euo pipefail
+          b=NativeAdrenoMetal.bundle
+          for f in "$b/NativeAdrenoMetal" "$b/libvulkan_freedreno.dylib" "$b/oneios-target" NativeAdrenoMetal.gpuaddon NativeAdrenoMetal.linux-build.txt; do
+            [ -s "$f" ] || { echo "::error::missing or empty: $f"; exit 1; }
+          done
+          lipo -archs "$b/NativeAdrenoMetal" "$b/libvulkan_freedreno.dylib"
+          nm -gU "$b/libvulkan_freedreno.dylib" | grep -q ' T _vk_icdGetInstanceProcAddr$' \
+            || { echo "::error::the bundle's Vulkan library does not export vk_icdGetInstanceProcAddr"; exit 1; }
+          codesign -dvvv "$b/libvulkan_freedreno.dylib" 2>&1 | grep -E 'Identifier|CDHash' || true
+          find . -type f -print0 | xargs -0 shasum -a 256 | sort -k2 | tee NativeAdrenoMetal-xclipse.sha256
+          {
+            echo "### Xclipse Metal bundle"
+            echo '```'
+            cat NativeAdrenoMetal.linux-build.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Logs
+        if: always()
+        run: |
+          set -u
+          mkdir -p logs
+          cp metal-xclipse.log logs/ 2>/dev/null || true
+          cp oneios/out/metal-xclipse/radv/*.log logs/ 2>/dev/null || true
+          ls -l oneios/out/userland-xclipse 2>/dev/null || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: metal-xclipse
+          if-no-files-found: warn
+          retention-days: 30
+          path: |
+            oneios/out/userland-xclipse
+            logs

@@ -50,6 +50,8 @@ the complete source of our changes; a build from a clean clone is untested and w
 
 `metal/build-linux.sh` builds the iOS 27 Metal plug-in bundle on Linux around OneiOS's `userland/metal/build.sh`.
 With `--xclipse` it builds the bundle for Samsung Xclipse phones, with RADV in place of Turnip: `metal/radv/README.md`.
+GitHub Actions builds that bundle on a macOS runner (`.github/workflows/metal-xclipse.yml`, artifact `metal-xclipse`):
+`metal/ci/oneios-tree.sh` makes the OneiOS tree with our `metal/` changes, and Xcode gives the toolchain and SDK.
 
 ## sapd
 

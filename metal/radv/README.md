@@ -33,7 +33,8 @@ as `org.mesa.radv-xclipse`. The loader only needs `vk_icdGetInstanceProcAddr`, w
 
 ## Known gaps
 
-- Not built yet. The build needs the macOS SDK, ld64, clang 23 and the iOS 27 stubs that the Adreno bundle needs.
+- The build runs in CI (`.github/workflows/metal-xclipse.yml`, macOS runner, Xcode's iPhoneOS SDK stubs); the bundle
+  has not run on the phone yet. A PC build needs the macOS SDK, ld64, clang 23 and the iOS 27 stubs that the Adreno bundle needs.
 - Framebuffer fetch. metal2vulkan `624bab3` (what the plug-in uses) refuses a pipeline that reads the framebuffer
   unless the device has rasterization order attachment access or fragment shader interlock. radv-xclipse turns
   interlock off on the Xclipse 940, so those pipelines are refused and their draws are skipped: some UI effects will

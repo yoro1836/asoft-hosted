@@ -72,12 +72,17 @@ IOS_LD=${IOS_LD:-/root/asoft-macos/oneios/out/ios-toolchain/cctools/bin/ld}
 
 TOOLS="$ROOT/out/linux-tools/bin"
 mkdir -p "$TOOLS"
-ln -sfn /usr/bin/clang-23 "$TOOLS/clang"
-ln -sfn /usr/bin/clang++-23 "$TOOLS/clang++"
-for t in llvm-ar llvm-objcopy llvm-as llvm-nm; do
-  ln -sfn "/usr/bin/$t-23" "$TOOLS/$t"
-done
+# clang 23 and its LLVM tools by their plain names, where the host has them (a Linux PC). A macOS runner
+# (.github/workflows/metal-xclipse.yml) has none: it gives IOS_SDK, IOS_LD and IOS_CLANG from Xcode and Homebrew's LLVM.
+if [ -x /usr/bin/clang-23 ]; then
+  ln -sfn /usr/bin/clang-23 "$TOOLS/clang"
+  ln -sfn /usr/bin/clang++-23 "$TOOLS/clang++"
+  for t in llvm-ar llvm-objcopy llvm-as llvm-nm; do
+    ln -sfn "/usr/bin/$t-23" "$TOOLS/$t"
+  done
+fi
 IOS_CLANG=${IOS_CLANG:-$TOOLS/clang}
+[ -x "$IOS_CLANG" ] || die "IOS_CLANG is not an executable file: $IOS_CLANG"
 
 PATH="$TOOLS:${METAL_VENV:-/root/asoft-macos/venv}/bin:$PATH"
 export PATH
