@@ -18,8 +18,8 @@ gpuaddon). Work and output go to `out/metal-xclipse` and `out/userland-xclipse`.
   patches (oneios_drm, ac_rtld without libelf, the vdrm Darwin backend, ACO without `system()`), cut down to what RADV
   needs. 0006 and 0008 are the RADV side: device listing, sync type, emulated timelines, host memory import, Metal
   WSI, and every BO in every submission because Darwin has no `VM_ALWAYS_VALID`.
-  0009 puts back the Apple platform headers (`vulkan_ios.h`, `vulkan_macos.h`, `vulkan_metal.h`) from Vulkan-Headers
-  v1.4.368, whose `vulkan_core.h` is radv-xclipse's; radv-xclipse dropped them and the Darwin build includes them.
+  0009 puts back the platform headers `vulkan.h` includes (the Darwin build needs `vulkan_macos.h`, `vulkan_metal.h`
+  and `vulkan_beta.h`) from Vulkan-Headers v1.4.368, whose `vulkan_core.h` is radv-xclipse's.
 - `patches.sha256`: the build refuses patches that differ from these.
 
 The vdrm Darwin backend's ABI (`DroidVMVirtgpuABI.h`) is the same as NativeAdreno `627836d`'s, so the guest kernel's

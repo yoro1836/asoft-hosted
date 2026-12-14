@@ -6,4 +6,4 @@ afc1736bc259dcacf332dd383503354c51625550cdc63e5ae2a25202f8efba37  0005-OneiOS-00
 c72323f087690d74da71d8bf299995aad54813cb8dc0cf6eda8e26f3d4960fed  0006-radv-Darwin-virtio-hookups-device-listing-sync-type-.patch
 0047ec9e08d8c3cdd6ee51322017a576ec747d2b1dddd41233259a28fdfea783  0007-virtio-virtgpu_drm.h-and-vtest-from-mesa-droidvm-cec.patch
 c13cb957fe4aa448d3914b7207b56b46991c00732cf913402df45d8bb7de210c  0008-radv-Darwin-without-VM_ALWAYS_VALID-every-BO-in-ever.patch
-98482185166492000b4a3cea0833488d189fb68929ebbe7b40c11f9b0bd7bb15  0009-vulkan-Apple-platform-headers-from-Vulkan-Headers.patch
+5f8dbc383130fd63b234f5525150f7a99e598a6b1eaa7cb3328c61b933ba1811  0009-vulkan-platform-headers-from-Vulkan-Headers.patch
