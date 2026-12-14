@@ -189,18 +189,12 @@ jobs:
           cache-dependency-path: app-src/**/*.gradle*
 
       - name: One debug key for every run, so a new APK installs over the last one and keeps the app's data
-        env:
-          KEYSTORE_B64: ${{ secrets.ASOFT_DEBUG_KEYSTORE }}
         run: |
           set -euo pipefail
-          if [ -z "${KEYSTORE_B64:-}" ]; then
-            echo "::warning::no ASOFT_DEBUG_KEYSTORE secret: this APK is signed with a fresh debug key and will not install over an earlier one"
-            exit 0
-          fi
+          # signing/asoft-debug.keystore: a debug key kept in this repository (alias androiddebugkey, passwords android)
           mkdir -p "$HOME/.android"
-          printf '%s' "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
-          # the debug signing Gradle uses: alias androiddebugkey, passwords android
-          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | grep -i "fingerprint"
+          cp signing/asoft-debug.keystore "$HOME/.android/debug.keystore"
+          keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | grep "SHA256:"
 
       - name: Build the debug APK (com.asoft.ios.dev)
         working-directory: app-src
