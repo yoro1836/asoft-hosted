@@ -1,0 +1,8 @@
+eae3bdf441ceef33f9a53a0006b01cd5220616139a6fad4e820e0afa1ec89d66  0001-virtio-vdrm-from-mesa-droidvm-cecc0e9-radv-xclipse-d.patch
+f738adf06ad93754d02437206d5ddbe0a1a2bd88758659ad58cd8441e6798b80  0002-OneiOS-0001-Darwin-build-oneios_drm-libdrm-amdgpu-fo.patch
+6f825069697e18086c3fec96cb2d89d38b65ecb03db891396a4f7bf8f90f6dcb  0003-OneiOS-0002-ac_rtld-without-libelf.patch
+d5c590689edc8815fa6ac1fb7ad412d9a07b6651235a93e1d82d2b79aec06101  0004-OneiOS-0003-vdrm-Darwin-backend.patch
+afc1736bc259dcacf332dd383503354c51625550cdc63e5ae2a25202f8efba37  0005-OneiOS-0004-amd-common-part-and-0006-ACO-without-sys.patch
+c72323f087690d74da71d8bf299995aad54813cb8dc0cf6eda8e26f3d4960fed  0006-radv-Darwin-virtio-hookups-device-listing-sync-type-.patch
+0047ec9e08d8c3cdd6ee51322017a576ec747d2b1dddd41233259a28fdfea783  0007-virtio-virtgpu_drm.h-and-vtest-from-mesa-droidvm-cec.patch
+c13cb957fe4aa448d3914b7207b56b46991c00732cf913402df45d8bb7de210c  0008-radv-Darwin-without-VM_ALWAYS_VALID-every-BO-in-ever.patch

@@ -46,6 +46,11 @@ the complete source of our changes; a build from a clean clone is untested and w
 
 `./layout.sh` makes OneiOS's folder names as links for its scripts and its tool.
 
+## The Metal plug-in
+
+`metal/build-linux.sh` builds the iOS 27 Metal plug-in bundle on Linux around OneiOS's `userland/metal/build.sh`.
+With `--xclipse` it builds the bundle for Samsung Xclipse phones, with RADV in place of Turnip: `metal/radv/README.md`.
+
 ## sapd
 
 `sapd/asoft/README.md` says how the service and the hook libraries were built and what each part's licence asks. The

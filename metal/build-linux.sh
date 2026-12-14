@@ -6,8 +6,14 @@
 # the target stays arm64e-apple-ios27.0 (env.sh default, IOS_TARGET is not set);
 # linking goes against the guest's stubs in out/ios27-tbd.
 #
-# Usage: userland/metal/build-linux.sh [--turnip-patches DIR] [stage|turnip|plugin|finish|addon|all]
+# Usage: userland/metal/build-linux.sh [--turnip-patches DIR | --xclipse] [stage|turnip|radv|plugin|finish|addon|all]
 #   default step is "all" (stage, turnip, plugin, finish; finish also runs addon).
+#   --xclipse: the bundle for Samsung Xclipse phones (Galaxy S24's Xclipse 940). Mesa's RADV from radv-xclipse
+#   (userland/metal/radv/build-radv.sh) takes Turnip's place: "all" is stage, radv, plugin, finish, and the turnip step
+#   is refused. The staged build-adreno-metal-plugin.py is edited to copy RADV in. The file keeps the name
+#   libvulkan_freedreno.dylib inside the bundle, because that is the name the plug-in's loader opens
+#   (NativeTurnipSmoke.h libraryPath, PrimeShaders.h buildId) and the name finish and addon look for. Work and output
+#   default to out/metal-xclipse and out/userland-xclipse, so the Adreno bundle is kept apart.
 #   --turnip-patches DIR: DIR holds a file "series" (one patch file name per line,
 #   apply order, "#" comments and blank lines ignored). The patches are added to the
 #   staged Mesa tree right after the stage step.
@@ -24,7 +30,7 @@ BUILD="$ROOT/userland/metal/build.sh"
 say() { echo "metal-linux: $*"; }
 die() { echo "metal-linux: $*" >&2; exit 1; }
 usage() {
-  echo "metal-linux: usage: userland/metal/build-linux.sh [--turnip-patches DIR] [stage|turnip|plugin|finish|addon|all]" >&2
+  echo "metal-linux: usage: userland/metal/build-linux.sh [--turnip-patches DIR | --xclipse] [stage|turnip|radv|plugin|finish|addon|all]" >&2
   echo "metal-linux: default step is all; see the header of this script for details" >&2
   exit 2
 }
@@ -32,6 +38,7 @@ usage() {
 # ---- arguments ----
 STEP=""
 PATCH_DIR=""
+XCLIPSE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --turnip-patches)
@@ -39,7 +46,11 @@ while [ $# -gt 0 ]; do
       PATCH_DIR="$2"
       shift 2
       ;;
-    stage|turnip|plugin|finish|addon|all)
+    --xclipse)
+      XCLIPSE=1
+      shift
+      ;;
+    stage|turnip|radv|plugin|finish|addon|all)
       [ -z "$STEP" ] || usage
       STEP="$1"
       shift
@@ -48,6 +59,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 STEP=${STEP:-all}
+[ "$XCLIPSE" = 0 ] || [ -z "$PATCH_DIR" ] || die "--turnip-patches and --xclipse do not go together"
+[ "$XCLIPSE" = 1 ] || [ "$STEP" != radv ] || die "the radv step is for --xclipse"
+[ "$XCLIPSE" = 0 ] || [ "$STEP" != turnip ] || die "--xclipse builds RADV, not Turnip: use the radv step"
 
 # ---- settings ----
 IOS_SDK=${IOS_SDK:-/root/asoft-macos/clt/x/Library/Developer/CommandLineTools/SDKs/MacOSX27.2.sdk}
@@ -83,9 +97,16 @@ fi
 
 export IOS_SDK IOS_LD IOS_CLANG JOBS
 
-W=${METAL_WORK:-$ROOT/out/metal}
+if [ "$XCLIPSE" = 1 ]; then
+  W=${METAL_WORK:-$ROOT/out/metal-xclipse}
+  OUT=${METAL_OUT:-$ROOT/out/userland-xclipse}
+else
+  W=${METAL_WORK:-$ROOT/out/metal}
+  OUT=${METAL_OUT:-$ROOT/out/userland}
+fi
 R=$W/root
-OUT=${METAL_OUT:-$ROOT/out/userland}
+# userland/metal/build.sh reads both.
+export METAL_WORK=$W METAL_OUT=$OUT
 MESA="$R/.cache/mesa-work"
 MARKER="$MESA/.git/oneios-extra-applied"
 
@@ -159,6 +180,37 @@ PY
   done
 }
 
+# ---- Xclipse: RADV in Turnip's place ----
+# The staged plug-in script copies RADV's library into the bundle under Turnip's file name and signs it with its own
+# identifier. Each edit must match exactly once, so a changed base script stops the build here.
+xclipse_stage() {
+  [ "$XCLIPSE" = 1 ] || return 0
+  python3 -I - "$R/scripts/build-adreno-metal-plugin.py" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+text = path.read_text()
+pairs = [
+    ("TURNIP = ROOT / ('build/mesa-tu-ios27' if IOS27 else 'build/mesa-tu-ios') / 'src/freedreno/vulkan/libvulkan_freedreno.dylib'\n",
+     "TURNIP = ROOT / 'build/mesa-radv-ios27/src/amd/vulkan/libvulkan_radeon.dylib'\n",
+     "the bundle's Vulkan driver is RADV (radv-xclipse), built by userland/metal/radv/build-radv.sh"),
+    ("raise SystemExit('Build Turnip first: python3 scripts/build-turnip-darwin.py --target ' + ('ios27' if IOS27 else 'ios'))",
+     "raise SystemExit('Build RADV first: userland/metal/build-linux.sh --xclipse radv')",
+     "the message names the RADV step"),
+    ("'--identifier', 'org.blu-sharky.turnip',", "'--identifier', 'org.mesa.radv-xclipse',",
+     "RADV signed under its own identifier"),
+]
+for old, new, why in pairs:
+    if text.count(new) == 1 and text.count(old) == 0:
+        continue
+    if text.count(old) != 1:
+        sys.exit(f'metal-linux: {path.name} no longer has exactly one {old!r}')
+    text = text.replace(old, new)
+    print(f'metal-linux: staged {path.name}: {why}')
+path.write_text(text)
+PY
+}
+
 # ---- record ----
 record() {
   local f="$OUT/NativeAdrenoMetal.linux-build.txt" sdkver n
@@ -186,6 +238,11 @@ record() {
       done
     fi
     echo "mesa-work HEAD: $(git -C "$MESA" rev-parse HEAD)"
+    if [ "$XCLIPSE" = 1 ]; then
+      echo "Vulkan driver: RADV, radv-xclipse $(sed -n 's/^RADV_PIN=//p' "$RADV") with:"
+      sed 's/^/  /' "$(dirname "$RADV")/patches.sha256"
+      echo "radv-xclipse HEAD with the series: $(git -C "$W/radv/src" rev-parse HEAD 2>/dev/null || echo none)"
+    fi
   } > "$f"
   say "wrote $f"
 }
@@ -193,8 +250,10 @@ record() {
 # ---- steps ----
 [ -n "$PATCH_DIR" ] && read_series
 
-do_stage()  { "$BUILD" stage; extras; }
+RADV="$ROOT/userland/metal/radv/build-radv.sh"
+do_stage()  { "$BUILD" stage; extras; xclipse_stage; }
 do_turnip() { room; "$BUILD" turnip; }
+do_radv()   { room; "$RADV"; }
 do_plugin() { room; "$BUILD" plugin; }
 do_finish() { "$BUILD" finish; record; }
 do_addon()  { "$BUILD" addon; }
@@ -202,9 +261,16 @@ do_addon()  { "$BUILD" addon; }
 case "$STEP" in
   stage)  do_stage ;;
   turnip) do_turnip ;;
+  radv)   do_radv ;;
   plugin) do_plugin ;;
   finish) do_finish ;;
   addon)  do_addon ;;
-  all)    do_stage; do_turnip; do_plugin; do_finish ;;
+  all)
+    if [ "$XCLIPSE" = 1 ]; then
+      do_stage; do_radv; do_plugin; do_finish
+    else
+      do_stage; do_turnip; do_plugin; do_finish
+    fi
+    ;;
 esac
 say "step $STEP done"

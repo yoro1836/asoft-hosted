@@ -1,0 +1,150 @@
+From f9b2e7862e0e5791746b3516ae20698b64986d90 Mon Sep 17 00:00:00 2001
+From: radv-darwin <radv-darwin@localhost>
+Date: Sun, 13 Dec 2026 09:25:58 +0000
+Subject: [PATCH 8/8] radv: Darwin without VM_ALWAYS_VALID (every BO in every
+ submission), drmGetDeviceFromDevId, safe shader-arena teardown after a failed
+ vkCreateDevice
+
+---
+ src/amd/vulkan/radv_device.c                  |  7 ++++-
+ src/amd/vulkan/radv_shader.c                  |  4 +++
+ src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c |  5 ++--
+ .../vulkan/winsys/amdgpu/radv_amdgpu_winsys.c |  7 +++++
+ src/oneios/oneios_drm.c                       | 27 ++++++++++++-------
+ 5 files changed, 37 insertions(+), 13 deletions(-)
+
+diff --git a/src/amd/vulkan/radv_device.c b/src/amd/vulkan/radv_device.c
+index 818c4d8..581ec07 100644
+--- a/src/amd/vulkan/radv_device.c
++++ b/src/amd/vulkan/radv_device.c
+@@ -1643,8 +1643,13 @@ radv_CreateDevice(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo *pCr
+                                       ? NULL
+                                       : device->ws->copy_sync_payloads;
+ 
+-   /* VM_ALWAYS_VALID must be supported. */
++   /* VM_ALWAYS_VALID must be supported. OneiOS: not on Darwin, whose winsys lists every BO in every submission
++    * instead (radv_amdgpu_winsys.c). */
++#ifndef HAVE_VDRM_DARWIN
+    if (!pdev->info.has_vm_always_valid) {
++#else
++   if (false) {
++#endif
+       result = VK_ERROR_INITIALIZATION_FAILED;
+       goto fail;
+    }
+diff --git a/src/amd/vulkan/radv_shader.c b/src/amd/vulkan/radv_shader.c
+index 60921b1..9078ac1 100644
+--- a/src/amd/vulkan/radv_shader.c
++++ b/src/amd/vulkan/radv_shader.c
+@@ -1967,6 +1967,10 @@ radv_init_shader_arenas(struct radv_device *device)
+ void
+ radv_destroy_shader_arenas(struct radv_device *device)
+ {
++   /* A vkCreateDevice that failed before radv_init_shader_arenas leaves the lists zeroed. */
++   if (!device->shader_block_obj_pool.next)
++      return;
++
+    list_for_each_entry_safe (union radv_shader_arena_block, block, &device->shader_block_obj_pool, pool)
+       free(block);
+ 
+diff --git a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c
+index c5f069a..b930840 100644
+--- a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c
++++ b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c
+@@ -731,7 +731,7 @@ radv_amdgpu_winsys_bo_destroy(struct radeon_winsys *_ws, struct radeon_winsys_bo
+    if (bo->cpu_map)
+       munmap(bo->cpu_map, bo->base.size);
+ 
+-   if (ws->debug_all_bos)
++   if (ws->debug_all_bos || bo->base.use_global_list)
+       radv_amdgpu_global_bo_list_del(ws, bo);
+ 
+    const uint64_t va_size = radv_amdgpu_bo_va_size(bo->base.size, bo->flags);
+@@ -989,7 +989,8 @@ radv_amdgpu_winsys_bo_create(struct radeon_winsys *_ws, uint64_t size, unsigned
+    if (!(flags & RADEON_FLAG_IMPLICIT_SYNC))
+       request.flags |= AMDGPU_GEM_CREATE_EXPLICIT_SYNC;
+    if ((initial_domain & RADEON_DOMAIN_VRAM_GTT) && (flags & RADEON_FLAG_NO_INTERPROCESS_SHARING) &&
+-       ((ws->perftest & RADV_PERFTEST_LOCAL_BOS) || (flags & RADEON_FLAG_PREFER_LOCAL_BO))) {
++       ((ws->perftest & RADV_PERFTEST_LOCAL_BOS) || (flags & RADEON_FLAG_PREFER_LOCAL_BO)) &&
++       ws->info.has_vm_always_valid) {
+       bo->base.is_local = true;
+       request.flags |= AMDGPU_GEM_CREATE_VM_ALWAYS_VALID;
+    }
+diff --git a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.c b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.c
+index 0aa7e63..e765c4f 100644
+--- a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.c
++++ b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_winsys.c
+@@ -267,6 +267,13 @@ radv_amdgpu_winsys_create(int fd, const struct radeon_info *info, const BITSET_W
+ 
+    ws->chain_ib = !BITSET_TEST(debug_flags, RADV_DEBUG_NO_IB_CHAINING);
+    ws->debug_all_bos = BITSET_TEST(debug_flags, RADV_DEBUG_ALL_BOS);
++#ifdef HAVE_VDRM_DARWIN
++   /* OneiOS: the Darwin host imports guest pages, which cannot be per-VM always valid (its capset says
++    * has_vm_always_valid = 0). Without that, no BO stays resident by itself, so every BO goes in every
++    * submission's BO list: the global list that RADV_DEBUG=allbos keeps. */
++   if (!ws->info.has_vm_always_valid)
++      ws->debug_all_bos = true;
++#endif
+    ws->debug_log_bos = BITSET_TEST(debug_flags, RADV_DEBUG_HANG);
+    ws->dump_ibs = BITSET_TEST(debug_flags, RADV_DEBUG_DUMP_IBS);
+ 
+diff --git a/src/oneios/oneios_drm.c b/src/oneios/oneios_drm.c
+index 6ceba1b..be01d9d 100644
+--- a/src/oneios/oneios_drm.c
++++ b/src/oneios/oneios_drm.c
+@@ -229,15 +229,12 @@ struct oneios_drm_listed_device {
+    char render[sizeof(ONEIOS_DRM_LISTED_NODE)];
+ };
+ 
+-int
+-drmGetDevices2(uint32_t flags, drmDevicePtr devices[], int max_devices)
++static drmDevicePtr
++oneios_drm_listed(void)
+ {
+-   (void)flags;
+-   if (!devices || max_devices < 1)
+-      return 1;   /* libdrm's count-only call */
+    struct oneios_drm_listed_device *d = calloc(1, sizeof(*d));
+    if (!d)
+-      return -ENOMEM;
++      return NULL;
+    memcpy(d->render, ONEIOS_DRM_LISTED_NODE, sizeof(ONEIOS_DRM_LISTED_NODE));
+    d->nodes[DRM_NODE_RENDER] = d->render;
+    d->device.nodes = d->nodes;
+@@ -246,8 +243,17 @@ drmGetDevices2(uint32_t flags, drmDevicePtr devices[], int max_devices)
+    d->device.businfo.pci = &d->bus;
+    d->info.vendor_id = ONEIOS_DRM_VIRTGPU_VENDOR;
+    d->device.deviceinfo.pci = &d->info;
+-   devices[0] = &d->device;
+-   return 1;
++   return &d->device;
++}
++
++int
++drmGetDevices2(uint32_t flags, drmDevicePtr devices[], int max_devices)
++{
++   (void)flags;
++   if (!devices || max_devices < 1)
++      return 1;   /* libdrm's count-only call */
++   devices[0] = oneios_drm_listed();
++   return devices[0] ? 1 : -ENOMEM;
+ }
+ 
+ void
+@@ -260,10 +266,11 @@ drmFreeDevices(drmDevicePtr devices[], int count)
+ int
+ drmGetDeviceFromDevId(dev_t dev_id, uint32_t flags, drmDevicePtr *device)
+ {
++   /* RADV finds its render node again by the st_rdev it took from the listed node (/dev/null's): the one device. */
+    (void)dev_id;
+    (void)flags;
+-   (void)device;
+-   return -ENODEV;
++   *device = oneios_drm_listed();
++   return *device ? 0 : -ENOMEM;
+ }
+ 
+ char *
+-- 
+2.43.0
+
