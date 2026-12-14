@@ -1,0 +1,211 @@
+# A debug APK for the Galaxy S24 (Xclipse) made on GitHub's machines:
+#   - the engine (libxnuhost.so, with the amdgpu renderer) and its audio helper built here from engine/runtime,
+#   - the Metal plug-in from the newest green metal-xclipse run of this branch (kernel.kc.gpuaddon for Xclipse),
+#   - the app from yoro1836/asoft-ios-android's xclipse branch, built with -PasoftDev (com.asoft.ios.dev, so it installs
+#     beside the release app and leaves that one's iPhone alone),
+#   - everything the app repository leaves out of git (QEMU and its libraries, the setup assets, the rooted helpers) taken
+#     from the newest release APK of alpersamur3/asoft-ios-android.
+# Run it from the Actions tab, or push a change to this file. The APK is the artifact asoft-xclipse-debug-apk.
+name: apk-xclipse
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [xclipse]
+    paths:
+      - '.github/workflows/apk-xclipse.yml'
+      - 'engine/runtime/**'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: apk-xclipse-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_REPO: yoro1836/asoft-ios-android
+  APP_REF: xclipse
+  RELEASE_REPO: alpersamur3/asoft-ios-android
+  VIRGL_URL: https://github.com/Droid-VM/virglrenderer.git
+  VIRGL_COMMIT: 7e17c8e814e963912fc1e4e737137a31b5efa027
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The NDK and CMake the runner already has
+        run: |
+          set -euo pipefail
+          ls "$ANDROID_HOME/ndk" "$ANDROID_HOME/cmake" || true
+          ndk=$(ls -d "$ANDROID_HOME"/ndk/29.* 2>/dev/null | sort -V | tail -1 || true)
+          [ -n "$ndk" ] || ndk=$(ls -d "$ANDROID_HOME"/ndk/28.* 2>/dev/null | sort -V | tail -1 || true)
+          [ -n "$ndk" ] || ndk=$ANDROID_NDK_LATEST_HOME
+          cmake=$(ls -d "$ANDROID_HOME"/cmake/* | sort -V | tail -1)
+          echo "NDK=$ndk" >> "$GITHUB_ENV"
+          echo "NDK_VERSION=$(basename "$ndk")" >> "$GITHUB_ENV"
+          echo "CMAKE_VERSION=$(basename "$cmake")" >> "$GITHUB_ENV"
+          echo "ndk $ndk, cmake $cmake"
+
+      - name: virglrenderer (drm2kgsl) at OneiOS's pin
+        run: |
+          set -euo pipefail
+          mkdir -p engine/external
+          git init -q engine/external/virglrenderer
+          cd engine/external/virglrenderer
+          git remote add origin "$VIRGL_URL"
+          git fetch -q --depth 1 origin "$VIRGL_COMMIT"
+          git checkout -q FETCH_HEAD
+          git log --oneline -1
+
+      - name: libslirp for wifi=user (best effort; without it the engine logs that it has no libslirp)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user --quiet meson ninja
+          export PATH=$HOME/.local/bin:$PATH
+          NDK=$NDK JOBS=$(nproc) bash engine/runtime/bridges/user/deps/build-deps.sh "$RUNNER_TEMP/slirp/prefix" > slirp.log 2>&1 \
+            || { tail -60 slirp.log; exit 1; }
+          ls -l "$RUNNER_TEMP/slirp/prefix/lib"
+
+      - name: The engine and the audio helper
+        run: |
+          set -euo pipefail
+          make -s -C engine/runtime/xnuhost NDK="$NDK" SLIRP="$RUNNER_TEMP/slirp/prefix" -j"$(nproc)" build/android/xnuhost
+          make -s -C engine/runtime/bridges NDK="$NDK" -j"$(nproc)" build/android/liboneiosaudio.so
+          mkdir -p out
+          "$NDK"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip -o out/libxnuhost.so engine/runtime/xnuhost/build/android/xnuhost
+          cp engine/runtime/bridges/build/android/liboneiosaudio.so out/
+          file out/*.so
+          sha256sum out/*.so
+
+      - name: The Metal plug-in of the newest green metal-xclipse run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/metal-xclipse.yml/runs?branch=xclipse&status=success&per_page=1" --jq '.workflow_runs[0].id')
+          echo "metal-xclipse run $run"
+          echo "METAL_RUN=$run" >> "$GITHUB_ENV"
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n metal-xclipse -D metal
+          find metal -name NativeAdrenoMetal.gpuaddon -exec cp {} out/kernel.kc.gpuaddon \;
+          sha256sum out/kernel.kc.gpuaddon
+
+      - name: The app (xclipse branch)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.APP_REPO }}
+          ref: ${{ env.APP_REF }}
+          path: app-src
+
+      - name: What the app repository leaves out of git, from the newest release APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download -R "$RELEASE_REPO" --pattern '*.apk' -D release
+          ls -l release
+          apk=""
+          for f in release/*.apk; do
+            if unzip -l "$f" | grep -q 'lib/arm64-v8a/libqemu.so'; then apk=$f; fi
+          done
+          [ -n "$apk" ] || { echo "no release APK with lib/arm64-v8a/libqemu.so" >&2; exit 1; }
+          echo "release APK: $apk"
+          rm -rf rel && mkdir rel && unzip -q "$apk" 'lib/*' 'assets/*' -d rel
+          python3 -I - rel app-src out <<'PY'
+          import os, re, shutil, subprocess, sys
+          rel, app, out = sys.argv[1:4]
+          # libraries: the app's own CMake targets and the two this run built stay out
+          cm = open(os.path.join(app, 'app/src/main/cpp/CMakeLists.txt')).read()
+          own = {f'lib{n}.so' for n in re.findall(r'add_library\(\s*(\w+)\s+SHARED', cm)}
+          ours = {'libxnuhost.so', 'liboneiosaudio.so'}
+          libs = os.path.join(rel, 'lib/arm64-v8a')
+          dst = os.path.join(app, 'app/src/main/jniLibs/arm64-v8a')
+          os.makedirs(dst, exist_ok=True)
+          n = 0
+          for name in sorted(os.listdir(libs)):
+              if name in own or name in ours:
+                  print('lib skipped:', name)
+                  continue
+              shutil.copy2(os.path.join(libs, name), dst); n += 1
+          print(n, 'libraries from the release')
+          eng = os.path.join(app, 'app/src/oneios/jniLibs/arm64-v8a')
+          os.makedirs(eng, exist_ok=True)
+          for name in ours:
+              shutil.copy2(os.path.join(out, name), eng)
+          # assets: what git tracks stays as the branch has it
+          tracked = set(subprocess.run(['git', '-C', app, 'ls-files', 'app/src/main/assets'], capture_output=True, text=True,
+                                       check=True).stdout.split())
+          base = os.path.join(rel, 'assets')
+          n = 0
+          for cur, dirs, names in os.walk(base):
+              for name in names:
+                  r = os.path.relpath(os.path.join(cur, name), base)
+                  to = os.path.join(app, 'app/src/main/assets', r)
+                  if 'app/src/main/assets/' + r in tracked:
+                      continue
+                  os.makedirs(os.path.dirname(to), exist_ok=True)
+                  shutil.copy2(os.path.join(cur, name), to); n += 1
+          print(n, 'assets from the release')
+          # iOS 27's pins: always this branch's (pull-setup.sh does the same)
+          os.makedirs(os.path.join(app, 'app/src/main/assets/setup'), exist_ok=True)
+          shutil.copy2(os.path.join(app, 'setup/hosted27.json'), os.path.join(app, 'app/src/main/assets/setup/hosted27.json'))
+          PY
+
+      - name: Pins of this engine, and the Xclipse plug-in into the debug assets
+        run: |
+          set -euo pipefail
+          python3 -I - app-src/app/src/main/assets/hosted/runtime.json out "$GITHUB_SHA" <<'PY'
+          import hashlib, json, os, sys
+          path, out, sha = sys.argv[1:4]
+          text = open(path).read()
+          j = json.loads(text)
+          def pin(key, file):
+              b = open(os.path.join(out, file), 'rb').read()
+              j[key]['size'] = len(b)
+              j[key]['sha256'] = hashlib.sha256(b).hexdigest()
+              print(key, len(b), j[key]['sha256'])
+          pin('engine', 'libxnuhost.so')
+          pin('audio_helper', 'liboneiosaudio.so')
+          j['engine']['ci_note'] = f'apk-xclipse: built from yoro1836/asoft-hosted {sha} (xclipse), not the release engine'
+          g = hashlib.sha256(open(os.path.join(out, 'kernel.kc.gpuaddon'), 'rb').read()).hexdigest()
+          want = j['gpu_addon_xclipse']['sha256']
+          if g != want:
+              sys.exit(f'the metal-xclipse add-on is {g}, runtime.json gpu_addon_xclipse pins {want}')
+          open(path, 'w').write(json.dumps(j, indent=2, ensure_ascii=False) + '\n')
+          PY
+          mkdir -p app-src/app/src/debug/assets/hosted/xclipse
+          cp out/kernel.kc.gpuaddon app-src/app/src/debug/assets/hosted/xclipse/kernel.kc.gpuaddon
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build the debug APK (com.asoft.ios.dev)
+        working-directory: app-src
+        run: |
+          set -euo pipefail
+          # the runner's NDK and CMake in place of the ones app/build.gradle pins (no licence is accepted here)
+          sed -i "s/ndkVersion '[^']*'/ndkVersion '$NDK_VERSION'/; s/version '3\.22\.1'/version '$CMAKE_VERSION'/" app/build.gradle
+          grep -n "ndkVersion\|cmake {" app/build.gradle
+          chmod +x gradlew
+          # gradle.properties names a Windows JDK (org.gradle.java.home); the runner's own is used instead
+          ./gradlew --no-daemon "-Dorg.gradle.java.home=$JAVA_HOME" -PasoftDev :app:assembleDebug
+          apk=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          mkdir -p ../apk
+          cp "$apk" ../apk/asoft-xclipse-debug.apk
+          cd ../apk
+          unzip -l asoft-xclipse-debug.apk | grep -E 'libxnuhost|liboneiosaudio|libqemu.so|hosted/xclipse|runtime.json' || true
+          sha256sum asoft-xclipse-debug.apk | tee asoft-xclipse-debug.apk.sha256
+          ls -l
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asoft-xclipse-debug-apk
+          path: apk/
+          compression-level: 0
