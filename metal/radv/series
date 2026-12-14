@@ -6,3 +6,4 @@
 0006-radv-Darwin-virtio-hookups-device-listing-sync-type-.patch
 0007-virtio-virtgpu_drm.h-and-vtest-from-mesa-droidvm-cec.patch
 0008-radv-Darwin-without-VM_ALWAYS_VALID-every-BO-in-ever.patch
+0009-vulkan-Apple-platform-headers-from-Vulkan-Headers.patch
