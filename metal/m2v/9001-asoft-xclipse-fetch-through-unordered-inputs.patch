@@ -6,8 +6,10 @@ The compile layer reads fetched colors as input attachments there too, without r
 order (lower::fragment::fetch::inputs_order); the pass's subpass and its pipelines take no
 rasterization-order flag (framebuffer_fetch::inputs_unordered); and a draw that fetches records
 after a barrier from the earlier draws of its instance (render.rs InterlockedStorage::inputs,
-between_storage_draws with the draws' scopes). Overlapping fragments of one draw stay unordered:
-not yet split per primitive as OneiOS rt 0044 does.
+between_storage_draws with the draws' scopes). Inside one draw, a point, line or triangle list
+records primitive by primitive with that barrier between them (render.rs Recording::ordered_parts,
+up to 256 parts, as OneiOS rt 0044 split such a draw); strips, fans, indirect draws, larger draws
+and draws read through snapshots record whole, their overlapping fragments unordered.
 
 Applies on metal2vulkan 624bab3 + NativeMetal bridge/patches + Droid-VM-UniXNU patches/metal2vulkan,
 in the order of scripts/build-adreno-metal-bridge.py at UniXNU 62d0b11. Not built or run yet.
@@ -60,7 +62,7 @@ index ab57509..96d1e9d 100644
                  vk::PipelineColorBlendStateCreateFlags::RASTERIZATION_ORDER_ATTACHMENT_ACCESS_EXT
              }
 diff --git a/crates/metal2vulkan-runtime/src/render.rs b/crates/metal2vulkan-runtime/src/render.rs
-index e6047ec..f63accb 100644
+index e6047ec..d0a0c85 100644
 --- a/crates/metal2vulkan-runtime/src/render.rs
 +++ b/crates/metal2vulkan-runtime/src/render.rs
 @@ -978,6 +978,11 @@ struct InterlockedStorage {
@@ -141,6 +143,204 @@ index e6047ec..f63accb 100644
          let failing = match &failing_state {
              None => None,
              Some(state) => {
+@@ -9396,6 +9410,9 @@ impl RenderLowering {
+             // imageblock's, a color's or the depth's stand-in, records after the barrier
+             // (`InterlockedStorage`).
+             let after_writes = interlocked.meets(self.current.interlocked_writes);
++            // asoft Xclipse: a draw that reads colors as unordered input attachments records its
++            // primitives apart (`Recording::ordered_parts`).
++            let ordered_parts = interlocked.inputs.then_some(self.current.shape.view_mask);
+             let mut storage_barrier = None;
+             if after_writes {
+                 let view_mask = self.current.shape.view_mask;
+@@ -9598,6 +9615,7 @@ impl RenderLowering {
+                                 mesh: device.shared().mesh_draws.as_ref(),
+                                 draw,
+                                 pair,
++                                ordered_parts,
+                             };
+                             match (made_now, &mut self.current.kept) {
+                                 // An instance recorded inline after a split keeps its draws until
+@@ -11039,9 +11057,41 @@ struct Recording<'a> {
+     /// Its part in a draw read through snapshots (`render/snapshot.rs`): the barrier, write
+     /// masks and phase it records before its draw.
+     pair: Option<snapshot::Pair>,
++    /// asoft Xclipse: the view mask of its instance where the draw reads colors as input
++    /// attachments without rasterization order (`InterlockedStorage::inputs`): a list draw then
++    /// records primitive by primitive, a storage barrier between them (`ordered_parts`).
++    ordered_parts: Option<u32>,
+ }
+ 
++/// asoft Xclipse: the most parts a draw records in [`Recording::ordered_parts`]; a larger draw
++/// records whole, its overlapping primitives unordered.
++const ORDERED_PARTS_MAX: u32 = 256;
++
+ impl Recording<'_> {
++    /// asoft Xclipse: where the draw records in parts, the vertices of a primitive and the
++    /// primitives of an instance. Metal orders a fetching fragment after the overlapping
++    /// fragments of earlier primitives; without rasterization order or the pixel interlock only a
++    /// barrier between draws does, so each primitive of a list is its own draw.
++    fn ordered_parts(&self, count: u32, instances: u32) -> Option<(u32, u32)> {
++        self.ordered_parts?;
++        if self.pair.is_some() || self.primitive_restart {
++            return None;
++        }
++        use metal2vulkan::vk::PrimitiveTopology as Topology;
++        let per = if self.topology == Topology::POINT_LIST {
++            1
++        } else if self.topology == Topology::LINE_LIST {
++            2
++        } else if self.topology == Topology::TRIANGLE_LIST {
++            3
++        } else {
++            return None;
++        };
++        let primitives = count / per;
++        let parts = primitives.checked_mul(instances)?;
++        (parts > 1 && parts <= ORDERED_PARTS_MAX).then_some((per, primitives))
++    }
++
+     /// The recording, owned, to record once its pipeline is made (`render/pending.rs`).
+     fn owned(&self) -> OwnedRecording {
+         OwnedRecording {
+@@ -11062,6 +11112,7 @@ impl Recording<'_> {
+             extended: self.extended,
+             draw: self.draw,
+             pair: self.pair.clone(),
++            ordered_parts: self.ordered_parts,
+         }
+     }
+ 
+@@ -11098,6 +11149,7 @@ impl Recording<'_> {
+         into.extended = self.extended;
+         into.draw = self.draw;
+         into.pair = self.pair.clone();
++        into.ordered_parts = self.ordered_parts;
+     }
+ 
+     /// Record the draw, leaving out each state command that sets what `bound`, the record of its
+@@ -11274,13 +11326,35 @@ impl Recording<'_> {
+                     instance_count,
+                     first_vertex,
+                     first_instance,
+-                } => raw.cmd_draw(
+-                    cb,
+-                    vertex_count,
+-                    instance_count,
+-                    first_vertex,
+-                    first_instance,
+-                ),
++                } => match (
++                    self.ordered_parts(vertex_count, instance_count),
++                    self.ordered_parts,
++                ) {
++                    // asoft Xclipse: primitive by primitive (`ordered_parts`).
++                    (Some((per, primitives)), Some(view_mask)) => {
++                        for instance in 0..instance_count {
++                            for primitive in 0..primitives {
++                                if instance != 0 || primitive != 0 {
++                                    render_target::between_storage_draws(raw, cb, view_mask);
++                                }
++                                raw.cmd_draw(
++                                    cb,
++                                    per,
++                                    1,
++                                    first_vertex + primitive * per,
++                                    first_instance + instance,
++                                );
++                            }
++                        }
++                    }
++                    _ => raw.cmd_draw(
++                        cb,
++                        vertex_count,
++                        instance_count,
++                        first_vertex,
++                        first_instance,
++                    ),
++                },
+                 metal2vulkan::vk::DrawCommand::DrawIndexed {
+                     index_count,
+                     instance_count,
+@@ -11288,14 +11362,37 @@ impl Recording<'_> {
+                     vertex_offset,
+                     first_instance,
+                     ..
+-                } => raw.cmd_draw_indexed(
+-                    cb,
+-                    index_count,
+-                    instance_count,
+-                    first_index,
+-                    vertex_offset,
+-                    first_instance,
+-                ),
++                } => match (
++                    self.ordered_parts(index_count, instance_count),
++                    self.ordered_parts,
++                ) {
++                    // asoft Xclipse: primitive by primitive (`ordered_parts`).
++                    (Some((per, primitives)), Some(view_mask)) => {
++                        for instance in 0..instance_count {
++                            for primitive in 0..primitives {
++                                if instance != 0 || primitive != 0 {
++                                    render_target::between_storage_draws(raw, cb, view_mask);
++                                }
++                                raw.cmd_draw_indexed(
++                                    cb,
++                                    per,
++                                    1,
++                                    first_index + primitive * per,
++                                    vertex_offset,
++                                    first_instance + instance,
++                                );
++                            }
++                        }
++                    }
++                    _ => raw.cmd_draw_indexed(
++                        cb,
++                        index_count,
++                        instance_count,
++                        first_index,
++                        vertex_offset,
++                        first_instance,
++                    ),
++                },
+                 metal2vulkan::vk::DrawCommand::DrawIndirect {
+                     offset,
+                     draw_count,
+diff --git a/crates/metal2vulkan-runtime/src/render/inline_splits.rs b/crates/metal2vulkan-runtime/src/render/inline_splits.rs
+index 67caae5..9cab497 100644
+--- a/crates/metal2vulkan-runtime/src/render/inline_splits.rs
++++ b/crates/metal2vulkan-runtime/src/render/inline_splits.rs
+@@ -613,6 +613,7 @@ fn record_kept(
+                         mesh: shared.mesh_draws.as_ref(),
+                         draw: owned.draw,
+                         pair: owned.pair.clone(),
++                        ordered_parts: owned.ordered_parts,
+                     }
+                     .record(bound);
+                 }
+diff --git a/crates/metal2vulkan-runtime/src/render/pending.rs b/crates/metal2vulkan-runtime/src/render/pending.rs
+index fb4ecbc..36f8511 100644
+--- a/crates/metal2vulkan-runtime/src/render/pending.rs
++++ b/crates/metal2vulkan-runtime/src/render/pending.rs
+@@ -84,6 +84,8 @@ pub(super) struct OwnedRecording {
+     pub(super) extended: Option<ExtendedDynamicState>,
+     pub(super) draw: metal2vulkan::vk::DrawCommand,
+     pub(super) pair: Option<super::snapshot::Pair>,
++    /// asoft Xclipse: [`Recording`]'s.
++    pub(super) ordered_parts: Option<u32>,
+ }
+ 
+ /// A draw whose pipeline is being made (the module docs).
+@@ -237,6 +239,7 @@ impl PendingDraw {
+                         mesh: shared.mesh_draws.as_ref(),
+                         draw: owned.draw,
+                         pair: owned.pair.clone(),
++                        ordered_parts: owned.ordered_parts,
+                     }
+                     .record(&mut bound);
+                 }
 diff --git a/crates/metal2vulkan-runtime/src/render_target.rs b/crates/metal2vulkan-runtime/src/render_target.rs
 index e749e8e..b22e521 100644
 --- a/crates/metal2vulkan-runtime/src/render_target.rs

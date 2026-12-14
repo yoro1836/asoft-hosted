@@ -7,5 +7,5 @@ Droid-VM-UniXNU's `patches/metal2vulkan`. Each applies on the source those leave
 - `9001-asoft-xclipse-fetch-through-unordered-inputs.patch`: framebuffer fetch on a device with neither
   `rasterizationOrderColorAttachmentAccess` nor `fragmentShaderPixelInterlock` (RADV on Xclipse 940). Fetches read
   input attachments without rasterization order, and a fetching draw records after a barrier from the earlier draws
-  of its render pass instance. Overlapping fragments inside one draw are not ordered yet (OneiOS rt 0044 splits
-  such a draw per primitive; not ported). Builds in CI; not run on a phone yet.
+  of its render pass instance. Inside one draw, a point, line or triangle list of up to 256 primitives
+  records one primitive at a time with that barrier between them (as OneiOS rt 0044 did); other draws record whole. Builds in CI; not run on a phone yet.
