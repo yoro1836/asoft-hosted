@@ -113,9 +113,6 @@ cross_file() {
   ar=$(command -v llvm-ar || true)
   [ "$IOS_HOST" = Darwin ] && [ -z "$ar" ] && ar=$(/usr/bin/xcrun --sdk iphoneos --find ar)
   [ -n "$ar" ] || die "no llvm-ar"
-  # The link: Mesa leaves the entrypoints a driver doesn't implement (the annotate layer's, wsi's) as weak imports, which
-  # need -undefined dynamic_lookup on Mach-O, as Droid-VM's Turnip build has; macho-weak-self-binds.py then binds them to
-  # the library itself after the link. CoreGraphics: wsi's Metal layer code calls CGColorSpaceCreateWithName.
   # -D_DARWIN_C_SOURCE: flex's scanners define _POSIX_C_SOURCE, which hides Darwin's extensions.
   cat <<EOF
 [binaries]
@@ -136,9 +133,6 @@ needs_exe_wrapper = true
 c_args = ['-D_DARWIN_C_SOURCE', '-fstack-protector-strong']
 cpp_args = ['-D_DARWIN_C_SOURCE', '-fstack-protector-strong']
 objc_args = ['-D_DARWIN_C_SOURCE']
-c_link_args = ['-Wl,-undefined,dynamic_lookup', '-framework', 'CoreGraphics']
-cpp_link_args = ['-Wl,-undefined,dynamic_lookup', '-framework', 'CoreGraphics']
-objc_link_args = ['-Wl,-undefined,dynamic_lookup', '-framework', 'CoreGraphics']
 EOF
   printf '# %s %s %s %s %s\n' "$IOS_SDK" "$IOS_TARGET" "$IOS_TBD" "$("$IOS_CLANG" --version | head -1)" "${IOS_LD_VERSION:-}"
 }
@@ -178,11 +172,6 @@ build() {
   # As for Turnip: the entry points Mesa leaves unimplemented are bound to the library itself, not looked up in
   # every loaded image.
   python3 "$R/scripts/macho-weak-self-binds.py" "$LIB"
-  # dynamic_lookup also lets a symbol that is simply missing through the link; it would only fail when dyld loads the
-  # library on the phone. List any plain (not weak) import still looked up in the flat namespace.
-  local flat
-  flat=$(nm -m "$LIB" | grep 'dynamically looked up' | grep -v 'weak external' || true)
-  [ -z "$flat" ] || { printf '%s\n' "$flat" | head -100 >&2; die "$LIB still imports these through dynamic_lookup"; }
   nm -gU "$LIB" | grep -q ' T _vk_icdGetInstanceProcAddr$' || die "$LIB does not export vk_icdGetInstanceProcAddr"
   say "built $LIB ($(wc -c < "$LIB") bytes); radv build id $build_id"
 }
