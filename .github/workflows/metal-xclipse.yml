@@ -132,6 +132,13 @@ jobs:
           mkdir -p logs
           cp metal-xclipse.log logs/ 2>/dev/null || true
           cp oneios/out/metal-xclipse/radv/*.log logs/ 2>/dev/null || true
+          # The artifact cannot always be fetched: the end of each build log goes into the job log too.
+          for f in logs/*.log; do
+            [ -f "$f" ] || continue
+            echo "::group::last 150 lines of $(basename "$f")"
+            tail -n 150 "$f"
+            echo "::endgroup::"
+          done
           ls -l oneios/out/userland-xclipse 2>/dev/null || true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
